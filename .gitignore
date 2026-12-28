@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Éditeurs / IDE
+.idea/
+.vscode/
+*.swp
+*~
+
+# Node (si un build est ajouté plus tard)
+node_modules/
+dist/
+*.log

@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FlowCard — test d'intégration Home Assistant</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0a0e13; --card: #11161d; --node: #171e27; --border: #26303b;
+        --text: #e6edf3; --muted: #8b98a5;
+        --grid: #4fc3f7; --generator: #ffb74d; --pv: #ffd54f; --battery: #81c784;
+        --house: #90caf9; --ev: #4db6ac; --load: #ef9a9a; --inverter: #ba68c8;
+        --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; background: radial-gradient(900px 500px at 10% 0%, rgba(79,195,247,.08), transparent 60%), var(--bg); color: var(--text); font-family: var(--font); }
+      .page { width: min(1120px, calc(100vw - 40px)); margin: 0 auto; padding: 26px 0 60px; }
+      h1 { margin: 0; font-size: clamp(22px, 3vw, 30px); letter-spacing: -.03em; }
+      h2 { margin: 22px 0 8px; font-size: 15px; }
+      .sub { margin: 8px 0 18px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+      .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+      .presets button { appearance: none; border: 1px solid var(--border); background: var(--node); color: var(--text); border-radius: 9px; padding: 7px 11px; font: inherit; font-size: 13px; cursor: pointer; }
+      .presets button.active { border-color: var(--inverter); background: rgba(186,104,200,.14); }
+      .ha-view { border: 1px solid var(--border); border-radius: 18px; background: var(--card); padding: 14px; box-shadow: 0 30px 80px rgba(0,0,0,.4); }
+      /* variables de thème HA simulées pour la carte */
+      .ha-view flow-card {
+        --ha-card-background: #11161d;
+        --card-background-color: #11161d;
+        --primary-text-color: #e6edf3;
+        --secondary-text-color: #8b98a5;
+        --secondary-background-color: #1b232d;
+        --divider-color: #2c3743;
+        --ha-card-border-radius: 14px;
+      }
+      .tests { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+      .tests li { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: var(--muted); }
+      .tests li .ok { color: #81c784; font-weight: 700; }
+      .tests li .ko { color: #ef9a9a; font-weight: 700; }
+      .tests li.fail { color: var(--text); }
+      .summary { margin-top: 12px; font-size: 13px; font-weight: 600; }
+      .summary.pass { color: #81c784; }
+      .summary.fail { color: #ef9a9a; }
+      details { margin-top: 16px; border: 1px solid var(--border); border-radius: 12px; background: rgba(17,22,29,.7); overflow: hidden; }
+      summary { padding: 12px 14px; cursor: pointer; color: var(--muted); font-size: 13px; }
+      pre { margin: 0; padding: 0 14px 14px; overflow-x: auto; color: #c9d6e2; font-size: 12px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <h1>Test d'intégration FlowCard × Home Assistant</h1>
+      <p class="sub">
+        Simule un tableau de bord Home Assistant : un objet <code>hass</code> factice
+        fournit les états des capteurs, la carte <code>flow-card</code>
+        (<code>flowcard.js</code>) est configurée via <code>setConfig()</code> puis
+        alimentée par <code>hass = …</code>. Les assertions vérifient le rendu de
+        la carte réelle (Shadow DOM + SVG).
+      </p>
+
+      <div class="presets" id="presets"></div>
+      <div class="ha-view">
+        <flow-card id="card"></flow-card>
+      </div>
+
+      <h2>Résultats des tests</h2>
+      <ul class="tests" id="results"></ul>
+      <div class="summary" id="summary"></div>
+
+      <details>
+        <summary>Configuration YAML utilisée (scénario courant)</summary>
+        <pre id="yaml"></pre>
+      </details>
+      <details>
+        <summary>États hass simulés (capteurs)</summary>
+        <pre id="states"></pre>
+      </details>
+    </main>
+
+    <script type="module">
+      import '../flowcard.js';
+
+      /* ---------- états hass simulés ---------- */
+      const BASE_STATES = {
+        'sensor.grid_power': -1800,
+        'sensor.grid_l1': -600, 'sensor.grid_l2': -600, 'sensor.grid_l3': -600,
+        'sensor.micro_in1_power': 1000,
+        'sensor.micro_out1_power': 1000,
+        'sensor.micro_out2_power': 1000,
+        'sensor.house_power': 1400,
+        'sensor.ev_power': 800,
+        'sensor.boiler_power': 1200,
+        'sensor.pool_power': 600,
+        'sensor.mppt_t1': 1200, 'sensor.mppt_t2': 1500, 'sensor.mppt_t3': 900, 'sensor.mppt_t4': 800,
+        'sensor.battery_power': 600,
+        'sensor.battery2_power': 200,
+        'sensor.aux1_power': 400, 'sensor.aux2_power': 300,
+        'sensor.critical_power': 500,
+        'sensor.dc_charger_power': 300, 'sensor.alternator_power': -400,
+        'sensor.generator_power': 800,
+        'sensor.inv_dc_v': 49.1, 'sensor.inv_dc_i': -10.8, 'sensor.inv_dc_p': -530,
+        'sensor.inv_ac_v': 228, 'sensor.inv_ac_i': 0.9, 'sensor.inv_ac_p': 200, 'sensor.inv_ac_f': 49.95,
+        'sensor.inv_acin_v': 228, 'sensor.inv_acin_i': -1.4, 'sensor.inv_acin_p': -300, 'sensor.inv_acin_f': 50.02,
+        'sensor.mppt_total_override': 5000, 'sensor.battery_total_override': 900, 'sensor.aux_total_override': 150,
+        'sensor.v_l1': 1200, 'sensor.v_l2': 1100, 'sensor.v_l3': 900,
+      };
+
+      function makeHass(overrides = {}) {
+        const vals = { ...BASE_STATES, ...overrides };
+        const states = {};
+        for (const [id, v] of Object.entries(vals)) {
+          states[id] = { state: String(v), attributes: { unit_of_measurement: 'W' } };
+        }
+        states['sensor.battery_soc'] = { state: '78', attributes: { unit_of_measurement: '%' } };
+        return { states, callService: async () => {} };
+      }
+
+      /* ---------- configurations (format carte HA) ---------- */
+      const MONO = {
+        title: 'Mon installation', show_header: true,
+        system: 'mono', victron: 'mono', acout1: 'mono', topo: 'serie',
+        grid: 'sensor.grid_power',
+        micro_in1: 'sensor.micro_in1_power',
+        house: 'sensor.house_power',
+        ev: 'sensor.ev_power',
+        mppt: { items: ['sensor.mppt_t1', 'sensor.mppt_t2'] },
+        battery: { items: [{ entity: 'sensor.battery_power', soc: 'sensor.battery_soc' }] },
+        inverter: { values: ['sensor.v_l1'], nominal: 3 },
+      };
+      const TRI = {
+        title: 'Mon installation', show_header: true,
+        system: 'tri', victron: 'tri', acout1: 'tri', topo: 'serie',
+        grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_power' },
+        micro_in1: 'sensor.micro_in1_power',
+        house: 'sensor.house_power',
+        ev: 'sensor.ev_power',
+        out2: [
+          { name: 'Chauffe-eau', entity: 'sensor.boiler_power' },
+          { name: 'Piscine', entity: 'sensor.pool_power' },
+        ],
+        micro_out2: 'sensor.micro_out2_power',
+        mppt: { items: ['sensor.mppt_t1', 'sensor.mppt_t2', 'sensor.mppt_t3'] },
+        battery: { items: [{ entity: 'sensor.battery_power', soc: 'sensor.battery_soc' }] },
+        inverter: { values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], nominal: 3 },
+      };
+
+      const MASTER = {
+        title: 'Mon installation', show_header: true,
+        system: 'tri', victron: 'mono', acout1: 'mono', topo: 'parallele',
+        grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_power' },
+        generator: { entity: 'sensor.generator_power', input: 'ac_in2' },
+        micro_in1: 'sensor.micro_in1_power',
+        house: { entity: 'sensor.house_power', bus: 'ac_in' },
+        aux1: { entity: 'sensor.aux1_power', bus: 'ac_in' },
+        aux2: { name: 'Piscine', entity: 'sensor.pool_power', bus: 'ac_out2' },
+        out1: [{ name: 'Maison protégée', entity: 'sensor.critical_power' }],
+        out2: [{ name: 'Chauffe-eau', entity: 'sensor.boiler_power' }],
+        micro_out2: 'sensor.micro_out2_power',
+        mppt: {
+          total: 'sensor.mppt_total_override',
+          items: ['sensor.mppt_t1', { name: 'Test', entity: 'sensor.mppt_t2' }, 'sensor.mppt_t3', 'sensor.mppt_t4'],
+        },
+        battery: {
+          total: 'sensor.battery_total_override',
+          items: [
+            { name: 'B1', entity: 'sensor.battery_power', soc: 'sensor.battery_soc' },
+            { name: 'B2', entity: 'sensor.battery2_power' },
+          ],
+        },
+        aux_dc: {
+          total: 'sensor.aux_total_override',
+          items: [
+            { name: 'Chargeur', entity: 'sensor.dc_charger_power' },
+            { name: 'Alternateur', entity: 'sensor.alternator_power' },
+          ],
+        },
+        inverter: {
+          values: ['sensor.v_l1'], nominal: 5,
+          dc: { voltage: 'sensor.inv_dc_v', current: 'sensor.inv_dc_i', power: 'sensor.inv_dc_p' },
+          ac: { voltage: 'sensor.inv_ac_v', current: 'sensor.inv_ac_i', power: 'sensor.inv_ac_p', frequency: 'sensor.inv_ac_f' },
+          ac_in: { voltage: 'sensor.inv_acin_v', current: 'sensor.inv_acin_i', power: 'sensor.inv_acin_p', frequency: 'sensor.inv_acin_f' },
+        },
+      };
+
+      const SCENARIOS = [
+        { id: 'mono-serie', label: 'Mono · série + µ AC in', config: MONO },
+        { id: 'mono-parallele', label: 'Mono · // + µ AC in', config: { ...MONO, topo: 'parallele' } },
+        { id: 'tri', label: 'Tri complet', config: TRI },
+        { id: 'tri-victron-mono', label: 'Tri · Victron mono', config: { ...TRI, victron: 'mono', inverter: { values: ['sensor.v_l1'], nominal: 3 } } },
+        { id: 'tri-parallele', label: 'Tri · //', config: { ...TRI, topo: 'parallele' } },
+        { id: 'maitre', label: 'Layout maître · // + aux + aux DC', config: MASTER },
+      ];
+
+      const card = document.getElementById('card');
+      const resultsEl = document.getElementById('results');
+      const summaryEl = document.getElementById('summary');
+      const yamlEl = document.getElementById('yaml');
+      const statesEl = document.getElementById('states');
+
+      let checks = [];
+      function check(name, cond) { checks.push({ name, ok: !!cond }); }
+      function flush() {
+        resultsEl.innerHTML = checks.map((c) =>
+          `<li class="${c.ok ? '' : 'fail'}"><span class="${c.ok ? 'ok' : 'ko'}">${c.ok ? '✔' : '✘'}</span><span>${c.name}</span></li>`
+        ).join('');
+        const failed = checks.filter((c) => !c.ok).length;
+        summaryEl.textContent = `${checks.length - failed}/${checks.length} tests OK` + (failed ? ` — ${failed} échec(s)` : '');
+        summaryEl.className = 'summary ' + (failed ? 'fail' : 'pass');
+      }
+
+      function toYaml(obj, indent = '') {
+        const lines = [];
+        for (const [k, v] of Object.entries(obj)) {
+          if (v === null || v === undefined) continue;
+          if (Array.isArray(v)) {
+            if (!v.length) continue;
+            lines.push(`${indent}${k}:`);
+            for (const item of v) {
+              if (typeof item === 'object' && item !== null) {
+                const [first, ...rest] = Object.entries(item);
+                lines.push(`${indent}  - ${first[0]}: ${JSON.stringify(first[1])}`);
+                for (const [rk, rv] of rest) lines.push(`${indent}    ${rk}: ${JSON.stringify(rv)}`);
+              } else {
+                lines.push(`${indent}  - ${JSON.stringify(item)}`);
+              }
+            }
+          } else if (typeof v === 'object') {
+            lines.push(`${indent}${k}:`);
+            lines.push(toYaml(v, indent + '  '));
+          } else {
+            lines.push(`${indent}${k}: ${JSON.stringify(v)}`);
+          }
+        }
+        return lines.filter(Boolean).join('\n');
+      }
+
+      function applyScene(sc, hassOverrides = {}) {
+        card.setConfig(sc.config);
+        card.hass = makeHass(hassOverrides);
+      }
+
+      function runTests(sc) {
+        checks = [];
+        applyScene(sc);
+        const html = () => card.shadowRoot.innerHTML;
+
+        check('custom element <flow-card> défini', !!customElements.get('flow-card'));
+        check('Shadow DOM avec <ha-card>', html().includes('<ha-card'));
+        check('SVG rendu dans la carte', html().includes('<svg viewBox="0 0 760'));
+        check('titre affiché (show_header)', html().includes('Mon installation'));
+        check('particules présentes', card.shadowRoot.querySelectorAll('.particles circle').length > 0);
+
+        if (sc.id === 'mono-serie') {
+          check('entités : Réseau / Maison / Voiture', ['Réseau', 'Maison', 'Voiture'].every((t) => html().includes(t)));
+          check('libellé Maison protégée (AC out 1)', html().includes('Maison protégée'));
+          check('blocs MPPT et Batterie', html().includes('>MPPT<') && html().includes('>Batterie<'));
+          check('batterie unique : ligne B1 + Total', html().includes('>B1<') && (html().match(/>Total</g) || []).length >= 3);
+          check('total MPPT par addition si pas d\'entité total (2,7 kW)', html().includes('2,7 kW'));
+          check('valeur Maison = 1,4 kW', html().includes('1,4 kW'));
+          check('valeur Réseau = −1,8 kW', html().includes('−1,8 kW'));
+          check('Victron mono (P, pas de L1/L2/L3)', html().includes('>P<') && !html().includes('>L1<'));
+          check('pas de liaison // en série', !html().includes('liaison directe'));
+          card.hass = makeHass({ 'sensor.house_power': 2000 });
+          check('mise à jour hass → Maison 2 kW', card.shadowRoot.innerHTML.includes('>2 kW<'));
+          card.setConfig({ ...MONO, kw_threshold: 1 });
+          card.hass = makeHass();
+          check('kw_threshold 1 → 800 W affiché 0,8 kW', card.shadowRoot.innerHTML.includes('0,8 kW'));
+          card.setConfig({ ...MONO, kw_threshold: 10000 });
+          card.hass = makeHass();
+          check('kw_threshold 10000 → 1400 W reste en W', card.shadowRoot.innerHTML.includes('>1400 W<'));
+          applyScene(sc);
+        }
+
+        if (sc.id === 'mono-parallele') {
+          check('liaison directe // présente', html().includes('liaison directe'));
+          check('badge réseau protégé', html().includes('réseau protégé'));
+        }
+
+        if (sc.id === 'tri' || sc.id === 'tri-victron-mono' || sc.id === 'tri-parallele') {
+          check('phases L1/L2/L3 présentes', ['>L1<', '>L2<', '>L3<'].every((t) => html().includes(t)));
+          check('bloc AC out 2 non protégé', html().includes('>AC out 2<') && html().includes('Chauffe-eau'));
+          check('Réseau en tri (L1/L2/L3 + Total)', (html().match(/>Total</g) || []).length >= 2);
+          check('Onduleur PV affiché « Onduleur » sans répartition artificielle',
+            html().includes('>Onduleur<') && !html().includes('µ-onduleur') && !html().includes('333 W'));
+          if (sc.id === 'tri') {
+            const l1Before = (html().match(/>L1</g) || []).length;
+            card.setConfig({ ...sc.config, grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_power', phases: false } });
+            card.hass = makeHass();
+            check('phases: false sur 3 valeurs → réseau en total mono', (card.shadowRoot.innerHTML.match(/>L1</g) || []).length === l1Before - 1);
+            applyScene(sc);
+          }
+          if (sc.id === 'tri-victron-mono') {
+            check('Victron mono : ligne P', html().includes('>P<'));
+          } else {
+            check('Victron tri : lignes L1/L2/L3', html().includes('1,2 kW') && html().includes('1,1 kW') && html().includes('900 W'));
+          }
+          if (sc.id === 'tri-parallele') check('liaison directe // en tri', html().includes('liaison directe'));
+        }
+
+        if (sc.id === 'maitre') {
+          const texts = Array.from(card.shadowRoot.querySelectorAll('text'));
+          const yOf = (needle) => {
+            const t = texts.find((el) => el.textContent.includes(needle));
+            return t ? Number(t.getAttribute('y')) : null;
+          };
+          check('bloc Auxiliaire DC (2 entrées)', html().includes('Auxiliaire DC') && html().includes('Chargeur') && html().includes('Alterna'));
+          check('Auxiliaire DC signé (−400 W, même convention que la batterie)', html().includes('−400 W'));
+          check('batteries multiples (2 unités)', html().includes('2 unités') && html().includes('>B1<') && html().includes('>B2<'));
+          check('4 trackers MPPT nommés (name)', html().includes('4 trackers') && html().includes('>T4<') && html().includes('>Test<'));
+          check('total MPPT surchargé par l\'entité total (5 kW au lieu de 4,4 kW)', html().includes('>5 kW<') && !html().includes('4,4 kW'));
+          check('totaux batteries / Aux DC surchargés (900 W / 150 W)', html().includes('>900 W<') && html().includes('>150 W<'));
+          check('Auxiliaire 1 sur AC in + Piscine sur AC out 2', html().includes('Auxiliaire 1') && html().includes('Piscine'));
+          check('liaison directe // en parallèle', html().includes('liaison directe'));
+          check('badge réseau protégé', html().includes('réseau protégé'));
+          check('AC OUT 2 au-dessus d’AC OUT 1', yOf('AC out 2') < yOf('AC OUT 1'));
+          check('AC IN 2 au-dessus d’AC IN 1', yOf('AC IN 2') < yOf('AC IN 1'));
+          // slots fixes : masquer aux2 / aux_dc ne déplace pas Maison protégée
+          const y1 = yOf('Maison protégée');
+          card.setConfig({ ...MASTER, aux2: null, aux_dc: { items: [] } });
+          card.hass = makeHass();
+          const y2 = (() => {
+            const t2 = Array.from(card.shadowRoot.querySelectorAll('text')).find((el) => el.textContent.includes('Maison protégée'));
+            return t2 ? Number(t2.getAttribute('y')) : null;
+          })();
+          check('slots fixes : masquage sans décalage', y1 !== null && y1 === y2);
+          check('mesures DC dans le bloc Victron', html().includes('>DC<') && html().includes('49,1V') && html().includes('−10,8A') && html().includes('−530W'));
+          check('mesures AC out / AC in (V, A, W, Hz)', html().includes('>AC out<') && html().includes('>AC in<') && html().includes('228V') && html().includes('0,9A') && html().includes('200W') && html().includes('50,0Hz') && html().includes('−300W'));
+        }
+
+        // phases : true force la répartition par phase d'une entité unique
+        card.setConfig({ ...sc.config, micro_in1: { entity: 'sensor.micro_in1_power', phases: true } });
+        card.hass = makeHass();
+        check('phases: true sur entité unique → L1/L2/L3', card.shadowRoot.innerHTML.includes('333 W') && card.shadowRoot.innerHTML.includes('>L1<'));
+        applyScene(sc);
+
+        // batterie : convention par défaut (+ charge → flux vers la batterie) + option reverse
+        card.setConfig({ battery: { items: [{ entity: 'sensor.battery_power' }] }, inverter: { values: ['sensor.v_l1'], nominal: 5 } });
+        card.hass = makeHass();
+        const dcRoute = () => Array.from(card.shadowRoot.querySelectorAll('.flow-route'))
+          .map((p) => p.getAttribute('d')).find((d) => d.startsWith('M324,144') || d.startsWith('M360,188'));
+        check('batterie + : charge (flux Victron → batterie)', (dcRoute() || '').startsWith('M360,188'));
+        card.setConfig({ battery: { items: [{ entity: 'sensor.battery_power', reverse: true }] }, inverter: { values: ['sensor.v_l1'], nominal: 5 } });
+        card.hass = makeHass();
+        check('batterie reverse:true : flux inversé (batterie → Victron)', (dcRoute() || '').startsWith('M324,144') && card.shadowRoot.innerHTML.includes('>600 W<'));
+        applyScene(sc);
+
+        // robustesse : entité indisponible
+        card.hass = { states: { 'sensor.house_power': { state: 'unavailable', attributes: {} } } };
+        check('entité unavailable → pas de plantage', html().includes('<svg'));
+
+        flush();
+        yamlEl.textContent = toYaml(sc.config);
+        statesEl.textContent = JSON.stringify(makeHass().states, null, 2);
+      }
+
+      /* ---------- UI scénarios ---------- */
+      const presets = document.getElementById('presets');
+      SCENARIOS.forEach((sc, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = sc.label;
+        b.addEventListener('click', () => {
+          document.querySelectorAll('#presets button').forEach((o) => o.classList.toggle('active', o === b));
+          runTests(sc);
+        });
+        presets.appendChild(b);
+        if (i === 0) b.classList.add('active');
+      });
+
+      runTests(SCENARIOS[0]);
+
+      // API de test exposée pour un runner externe
+      window.__flowcardTest = { SCENARIOS, runTests, makeHass };
+    </script>
+  </body>
+</html>

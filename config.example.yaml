@@ -1,0 +1,139 @@
+# FlowCard — Home Assistant configuration example (master layout v3)
+#
+# Fixed master layout: every element has a fixed slot, missing elements are
+# masked and the card is cropped at the bottom.
+#
+# Sign conventions:
+#   grid          : + import, − export
+#   generator     : + production
+#   micro_*       : + production (AC PV)
+#   mppt          : + production (DC PV)
+#   battery       : + charge, − discharge (Victron convention; use `reverse: true` to flip the flow only)
+#   aux_dc        : + draws from the DC bus (DC load / charging), − injects into it (same as battery)
+#   house/aux/out : + consumption
+# If your sensor uses the opposite convention, add `invert: true` to its spec.
+#
+# Every power field accepts:
+#   - "sensor.xxx"                                   (entity shorthand)
+#   - { entity: "sensor.xxx", invert: false }        (single entity)
+#   - { values: [l1, l2, l3], total: "sensor.tot" }  (three-phase, optional total)
+#   - add `phases: true|false` to force per-phase / single-value display (see README, section Phases)
+# Units W / kW / MW / mW are converted automatically.
+
+type: custom:flow-card
+
+# --- Header ----------------------------------------------------------------
+title: My installation
+show_header: true          # false by default: the title is hidden
+# kw_threshold: 1000       # power (W) from which values switch to kW (e.g. 1, 100, 1000, 10000)
+
+# --- Modes -----------------------------------------------------------------
+system: tri                # mono | tri  (grid, micro_in1, house/aux on ac_in, out2)
+victron: mono              # mono | tri  (MultiPlus rows: P or L1/L2/L3)
+acout1: mono               # mono | tri  (AC out 1 side: protected house, aux1/aux2, micro_out1, out1)
+topo: serie                # serie | parallele  (// : non-protected loads direct on the grid, AC out 1 protected by the grid)
+
+# --- AC IN 2 (dedicated generator, above AC IN 1) --------------------------
+# generator:
+#   entity: sensor.generator_power
+#   input: ac_in2
+
+# --- AC IN 1: micro-inverter, grid, generator (when on AC in 1) ------------
+grid:
+  values:
+    - sensor.grid_l1
+    - sensor.grid_l2
+    - sensor.grid_l3
+  total: sensor.grid_total      # optional: defaults to the sum of the phases
+
+micro_in1: sensor.micro_in1_power   # PV inverter (AC) on AC in 1 — single value; add `phases: true` to split evenly L1/L2/L3
+# micro_in1:
+#   entity: sensor.micro_in1_power
+#   phases: true            # true = force per-phase display, false = force single value (total)
+
+# Generator on AC in 1 (without `input: ac_in2`): placed below micro-inverter and grid
+# generator: sensor.generator_power
+
+# --- House / Auxiliary 1 / Auxiliary 2 -------------------------------------
+# house without bus   -> protected house on AC OUT 1 (slot 1)
+# house with bus: ac_in -> non-protected house, directly on the grid (under the Victron)
+house:
+  bus: ac_in
+  values:
+    - sensor.house_l1
+    - sensor.house_l2
+    - sensor.house_l3
+  total: sensor.house_total
+
+# Auxiliary 1 / 2: bus = ac_out1 (default) | ac_out2 | ac_in
+aux1:
+  name: Essentials
+  entity: sensor.critical_power
+  bus: ac_out1
+
+# aux2:
+#   name: Pool
+#   entity: sensor.pool_power
+#   bus: ac_out2              # optional AC out 2
+
+# --- AC OUT 2 (optional): legacy load list --------------------------------
+# out2:
+#   - name: Water heater
+#     entity: sensor.boiler_power
+# micro_out2: sensor.micro_out2_power   # micro-inverter on AC out 2
+# micro_out1: sensor.micro_out1_power   # micro-inverter on AC out 1
+
+# --- DC (top): MPPT (4 max), battery (4 max), DC auxiliary (4 max) --------
+# Same dictionary format for mppt / battery / aux_dc: { total?, items: [ ... ] }.
+# `total` is optional: omitted (or unavailable) -> the Total row is the sum of the rows;
+# defined -> its value overrides the Total row and the DC balance.
+mppt:                       # up to 4 trackers; name optional (default T1..T4)
+  # total: sensor.mppt_total_power   # optional: overrides the sum of trackers
+  items:
+    - name: South
+      entity: sensor.mppt_t1
+    - name: West
+      entity: sensor.mppt_t2
+    # - name: East
+    #   entity: sensor.mppt_t3
+    #   invert: false
+
+battery:                    # up to 4 batteries; name optional (default B1..B4)
+  # total: sensor.battery_total_power  # optional: overrides the sum of batteries
+  items:
+    - entity: sensor.battery_power
+      soc: sensor.battery_soc     # optional: displayed as "SOC 78 %"
+      # name: Main                # optional, default B1
+      # invert: true              # optional: flips the sensor sign (displayed value and flow)
+      # reverse: true             # optional: reverses only the flow direction, value stays as-is
+    # - { name: B2, entity: sensor.battery_2_power }
+
+# aux_dc:                   # up to 4 inputs, same sign logic as battery (+ draws, − injects)
+#   total: sensor.dc_aux_total_power      # optional: overrides the sum of inputs
+#   items:
+#     - { name: Charger, entity: sensor.dc_charger_power }
+#     - { name: Alternator, entity: sensor.alternator_power }
+#     - { name: DC-DC, entity: sensor.dcdc_power, invert: false }
+#     - { name: Aux. 4, entity: sensor.aux_dc4_power }
+
+# --- MultiPlus block -------------------------------------------------------
+inverter:
+  values:
+    - sensor.vebus_delivered_power   # 1 entity (mono or tri split) or 3 entities (tri)
+  # total: sensor.vebus_total        # optional: defaults to the sum of the rows
+  nominal: 5                         # kVA per unit: "1×5 kVA" (mono) / "3×5 kVA" (tri)
+  # Optional DC / AC measurements (compact lines inside the MultiPlus block):
+  # dc:
+  #   voltage: sensor.vebus_dc_voltage
+  #   current: sensor.vebus_dc_current
+  #   power: sensor.vebus_dc_power
+  # ac:
+  #   voltage: sensor.vebus_ac_out_voltage
+  #   current: sensor.vebus_ac_out_current
+  #   power: sensor.vebus_ac_out_power
+  #   frequency: sensor.vebus_ac_out_frequency
+  # ac_in:
+  #   voltage: sensor.vebus_ac_in_voltage
+  #   current: sensor.vebus_ac_in_current
+  #   power: sensor.vebus_ac_in_power
+  #   frequency: sensor.vebus_ac_in_frequency

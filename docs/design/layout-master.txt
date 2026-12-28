@@ -1,0 +1,32 @@
+FlowCard — diagramme maître — topologie SÉRIE (toutes options, positions fixes / masquage)
+
+         ┌────────────────────────┐    ┌────────────────────────┐    ┌────────────────────────┐
+         │ MPPT · 4 trackers max  │    │    Batterie · 4 max    │    │ Auxiliaire DC · 4 max  │
+         └────────────┬───────────┘    └────────────┬───────────┘    └────────────┬───────────┘
+                      └─────────────────────────────┬─────────────────────────────┘
+                                                    │  DC
+                                                    │
+                                        ╔═══════════╤═══════════╗         AC OUT 2 · optionnel
+  AC IN 2                               ║                       ║         ┌─────────────────────────┐
+  ┌─────────────────────────┐           ║       MultiPlus       ║         │      Auxiliaire 1       │
+  │    Groupe (AC in 2)     ├──────────►╢  hauteur fixe (tri)   ╟────────►┤      Auxiliaire 2       │
+  └─────────────────────────┘           ║    ports à y fixes    ║         │   µ-onduleur AC out 2   │
+                                        ║                       ║         └─────────────────────────┘
+  AC IN 1 (gauche)                      ║                       ║         AC OUT 1 · PROTÉGÉ
+  ┌─────────────────────────┐           ║                       ║         ┌─────────────────────────┐
+  │   µ-onduleur AC in  ▲   │           ║                       ║         │     Maison protégée     │
+  │    Réseau (L1/L2/L3)    ├──────────►╢                       ╟────────►┤      Auxiliaire 1       │
+  │   Groupe (si AC in 1)   │           ╚═══════════════════════╝         │      Auxiliaire 2       │
+  └─────────────────────────┘                                             │   µ-onduleur AC out 1   │
+                                                                          └─────────────────────────┘
+
+
+                    ┌─ Maison / Auxiliaire sur AC in (bus: ac_in) ────────────────────────────┐
+                    │  slots dédiés à droite, SOUS le Victron  ──►  piquage horizontal droit  │
+                    └─────────────────────────────────────────────────────────────────────────┘
+
+  ▲ µ-onduleur AC in placé en haut de la colonne AC IN 1
+  AC OUT 2 est optionnel (au-dessus d’AC OUT 1 pour que les flux ne se croisent pas)
+  AC IN 2 est au-dessus d’AC IN 1 (même logique : aucun flux ne se croise)
+
+

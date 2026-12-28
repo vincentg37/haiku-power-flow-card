@@ -1,0 +1,32 @@
+FlowCard — diagramme maître — topologie PARALLÈLE (//)
+
+         ┌────────────────────────┐    ┌────────────────────────┐    ┌────────────────────────┐
+         │ MPPT · 4 trackers max  │    │    Batterie · 4 max    │    │ Auxiliaire DC · 4 max  │
+         └────────────┬───────────┘    └────────────┬───────────┘    └────────────┬───────────┘
+                      └─────────────────────────────┬─────────────────────────────┘
+                                                    │  DC
+                                                    │
+                                        ╔═══════════╤═══════════╗         AC OUT 2 · optionnel
+  AC IN 2                               ║                       ║         ┌─────────────────────────┐
+  ┌─────────────────────────┐           ║       MultiPlus       ║         │      Auxiliaire 1       │
+  │    Groupe (AC in 2)     ├──────────►╢  hauteur fixe (tri)   ╟────────►┤      Auxiliaire 2       │
+  └─────────────────────────┘           ║    ports à y fixes    ║         │   µ-onduleur AC out 2   │
+                                        ║                       ║         └─────────────────────────┘
+  AC IN 1 (gauche)                      ║                       ║         AC OUT 1 · PROTÉGÉ
+  ┌─────────────────────────┐           ║                       ║         ┌─────────────────────────┐
+  │   µ-onduleur AC in  ▲   │           ║                       ║         │     Maison protégée     │
+  │    Réseau (L1/L2/L3)    ├── grid ──►╢                       ╟────────►┤      Auxiliaire 1       │
+  │   Groupe (si AC in 1)   │           ╚═══════════════════════╝         │      Auxiliaire 2       │
+  └─────────────┬───────────┘                                             │   µ-onduleur AC out 1   │
+                │ // liaison directe : grid → non protégé                 └─────────────────────────┘
+                │
+                │                         NON PROTÉGÉ · directement sur le grid (//)
+                │                         ┌───────────────────────────────────┐
+                │                         │              Maison               │
+                └────────────────────────►┤           Auxiliaire 1            │
+                                          │           Auxiliaire 2            │
+                                          └───────────────────────────────────┘
+
+  ▲ µ-onduleur AC in placé en haut de la colonne AC IN 1
+  // : le grid alimente directement Maison / Auxiliaire 1 / Auxiliaire 2 (non protégé)
+  le MultiPlus est une branche sur AC IN 1 → AC OUT 1 protégé ; AC OUT 2 reste une option
