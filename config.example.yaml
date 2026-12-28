@@ -1,4 +1,4 @@
-# FlowCard — Home Assistant configuration example (master layout v3)
+# haiku-power-flow-card — Home Assistant configuration example (master layout v3)
 #
 # Fixed master layout: every element has a fixed slot, missing elements are
 # masked and the card is cropped at the bottom.

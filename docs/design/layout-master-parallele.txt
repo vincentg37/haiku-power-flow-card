@@ -1,4 +1,4 @@
-FlowCard — diagramme maître — topologie PARALLÈLE (//)
+haiku-power-flow-card — diagramme maître — topologie PARALLÈLE (//)
 
          ┌────────────────────────┐    ┌────────────────────────┐    ┌────────────────────────┐
          │ MPPT · 4 trackers max  │    │    Batterie · 4 max    │    │ Auxiliaire DC · 4 max  │

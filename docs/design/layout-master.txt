@@ -1,4 +1,4 @@
-FlowCard — diagramme maître — topologie SÉRIE (toutes options, positions fixes / masquage)
+haiku-power-flow-card — diagramme maître — topologie SÉRIE (toutes options, positions fixes / masquage)
 
          ┌────────────────────────┐    ┌────────────────────────┐    ┌────────────────────────┐
          │ MPPT · 4 trackers max  │    │    Batterie · 4 max    │    │ Auxiliaire DC · 4 max  │

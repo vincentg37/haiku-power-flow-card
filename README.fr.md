@@ -1,10 +1,10 @@
-# FlowCard
+# haiku-power-flow-card
 
 [English](https://github.com/vincentg37/haiku-power-flow-card/blob/main/README.md) | **Français**
 
 Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diagramme animé des flux d'énergie** d'une installation Victron MultiPlus / Quattro : sources, bus DC, onduleur, bus AC in / AC out et consommateurs.
 
-![FlowCard — démo animée des flux d'énergie](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/flowcard-demo.gif)
+![haiku-power-flow-card — démo animée des flux d'énergie](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/flowcard-demo.gif)
 
 *Rendu animé (GIF, dernière version) : réseau et maison triphasés, MultiPlus monophasé avec puissance délivrée et mesures DC / AC, onduleur PV sur AC in, maison sur le réseau, charges protégées sur AC out 1, 2 trackers MPPT et batterie. Le sens des particules suit le signe de chaque capteur, la vitesse dépend de la puissance ; l'animation est fluide et n'est pas redémarrée par les mises à jour des capteurs.*
 
@@ -47,8 +47,8 @@ Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diag
 1. Dans Home Assistant, ouvrez **HACS → Frontend** (ou **Dashboard** dans les anciennes versions de HACS).
 2. Ouvrez le menu **⋮** → **Dépôts personnalisés**.
 3. Collez l'URL de ce dépôt GitHub (`https://github.com/vincentg37/haiku-power-flow-card`), choisissez la catégorie **Dashboard**, puis cliquez **Ajouter**.
-4. Recherchez **FlowCard** dans HACS et cliquez **Télécharger**.
-5. HACS installe `flowcard.js` et enregistre la ressource Lovelace (`/hacsfiles/FlowCard/flowcard.js`, type `module`). Si elle n'est pas ajoutée automatiquement, ajoutez-la dans **Paramètres → Tableaux de bord → ⋮ → Ressources**.
+4. Recherchez **haiku-power-flow-card** dans HACS et cliquez **Télécharger**.
+5. HACS installe `flowcard.js` et enregistre la ressource Lovelace (`/hacsfiles/haiku-power-flow-card/flowcard.js`, type `module`). Si elle n'est pas ajoutée automatiquement, ajoutez-la dans **Paramètres → Tableaux de bord → ⋮ → Ressources**.
 6. Ajoutez une carte `type: custom:flow-card` (voir ci-dessous).
 
 ### Manuellement
@@ -240,7 +240,7 @@ micro_in1: sensor.pv_ac          # 1 capteur → valeur unique dans la boîte «
 
 ### Conventions de signe
 
-FlowCard ne recalcule jamais la puissance : elle affiche les valeurs des capteurs déclarés et déduit le sens des flux de leur signe. Utilisez `invert: true` sur une spécification si votre capteur suit la convention inverse.
+haiku-power-flow-card ne recalcule jamais la puissance : elle affiche les valeurs des capteurs déclarés et déduit le sens des flux de leur signe. Utilisez `invert: true` sur une spécification si votre capteur suit la convention inverse.
 
 | Capteur | `+` (positif) | `−` (négatif) |
 |---|---|---|
@@ -860,7 +860,7 @@ Voir le [démarrage rapide](#démarrage-rapide) et la [première capture](https:
 La carte est un module ES unique sans build ni dépendance.
 
 ```bash
-cd FlowCard
+cd haiku-power-flow-card
 python3 -m http.server 8000
 ```
 
@@ -872,7 +872,7 @@ Puis ouvrir :
 ## Fichiers
 
 ```
-FlowCard/
+haiku-power-flow-card/
 ├── flowcard.js            # la carte — fichier unique, sans dépendance (fichier distribué)
 ├── hacs.json              # manifeste HACS (plugin Dashboard)
 ├── README.md              # documentation en anglais

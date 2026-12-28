@@ -1,5 +1,5 @@
 /*
- * FlowCard v3 — carte Lovelace Home Assistant.
+ * haiku-power-flow-card v3 — carte Lovelace Home Assistant.
  *
  * Rendu : bloc MultiPlus unique (mono / tri), bloc MPPT (1 à 4 trackers),
  * détail par phase L1/L2/L3 + Total, couplage série / parallèle (//),
@@ -1126,7 +1126,7 @@ window.customCards = window.customCards || [];
 if (!window.customCards.some((card) => card.type === 'flow-card')) {
   window.customCards.push({
     type: 'flow-card',
-    name: 'FlowCard',
+    name: 'haiku-power-flow-card',
     description: 'Flux d’énergie Victron : MultiPlus mono/tri, MPPT, phases L1/L2/L3, série/parallèle, onduleurs PV, groupe, AC out 2.',
     preview: false,
   });
