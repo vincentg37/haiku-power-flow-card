@@ -4,7 +4,7 @@
 
 A lightweight, dependency-free Home Assistant Lovelace card that renders an **animated energy flow diagram** for Victron MultiPlus / Quattro installations: sources, DC bus, inverter, AC in / AC out buses and loads.
 
-![haiku-power-flow-card — animated energy flow demo](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.gif)
+![haiku-power-flow-card — animated energy flow demo](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.gif?v=2)
 
 *Animated rendering (GIF, latest version): all blocks and options enabled — three-phase system and Victron (L1/L2/L3 + Total) with DC / AC measurements, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, out1/out2 loads, 4 MPPT trackers, 2 batteries and 4 DC auxiliary inputs. Particle direction follows the sign of each sensor, speed scales with power; the animation is smooth and is not restarted by sensor updates. See [Full example — all options](#full-example--all-options) for the YAML configuration.*
 
@@ -144,11 +144,11 @@ See the [full example — all options](#full-example--all-options) for every blo
 
 This reference card enables every block and option at once: three-phase system and Victron, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, Essentials on AC OUT 1, Pool on AC OUT 2, the `out1` / `out2` load lists, 4 MPPT trackers, 2 batteries, 4 DC auxiliary inputs and the MultiPlus with its DC / AC measurements. It is also live in the [examples gallery](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html#all-options).
 
-![All options — dark theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.png)
+![All options — dark theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.png?v=2)
 
 *All options enabled (dark theme).*
 
-![All options — light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options-light.png)
+![All options — light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options-light.png?v=2)
 
 *The same card in light theme.*
 
@@ -731,7 +731,7 @@ inverter:
   nominal: 3
 ```
 
-![Full three-phase system with AC out 2 and DC auxiliary](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-complet.png)
+![Full three-phase system with AC out 2 and DC auxiliary](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-complet.png?v=2)
 
 ### 5. Parallel topology (`topo: parallele`)
 
@@ -910,7 +910,7 @@ inverter:
   nominal: 5
 ```
 
-![AC out 2 with loads and PV inverter](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-out2.png)
+![AC out 2 with loads and PV inverter](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-out2.png?v=2)
 
 ### 10. Maximum DC blocks: 4 MPPT, 4 DC auxiliary inputs, 2 batteries
 
