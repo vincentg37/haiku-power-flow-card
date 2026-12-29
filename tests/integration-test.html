@@ -198,6 +198,35 @@
 
       let checks = [];
       function check(name, cond) { checks.push({ name, ok: !!cond }); }
+      // Contrôle anti-superposition : vérifie qu'aucune boîte ne se chevauche et
+      // qu'aucune ligne de flux ne traverse l'intérieur d'une boîte.
+      function checkNoOverlaps() {
+        const boxes = Array.from(card.shadowRoot.querySelectorAll('rect.box, rect.inv')).map((r) => ({
+          x: Number(r.getAttribute('x')), y: Number(r.getAttribute('y')),
+          w: Number(r.getAttribute('width')), h: Number(r.getAttribute('height')),
+        }));
+        let boxOverlaps = 0;
+        for (let a = 0; a < boxes.length; a++) for (let b = a + 1; b < boxes.length; b++) {
+          const A = boxes[a], B = boxes[b];
+          const ox = Math.max(0, Math.min(A.x + A.w, B.x + B.w) - Math.max(A.x, B.x));
+          const oy = Math.max(0, Math.min(A.y + A.h, B.y + B.h) - Math.max(A.y, B.y));
+          if (ox > 3 && oy > 3) boxOverlaps++;
+        }
+        check('anti-superposition : aucune boîte ne se chevauche', boxOverlaps === 0);
+        let lineCrosses = 0;
+        for (const d of Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'))) {
+          const nums = d.match(/-?[\d.]+/g);
+          if (!nums || nums.length < 4) continue;
+          const pts = [];
+          for (let k = 0; k + 1 < nums.length; k += 2) pts.push([Number(nums[k]), Number(nums[k + 1])]);
+          for (const B of boxes) for (let k = 0; k + 1 < pts.length; k++) {
+            const [x1, y1] = pts[k], [x2, y2] = pts[k + 1];
+            if (Math.abs(y1 - y2) < 0.5) { const yy = y1; const mn = Math.min(x1, x2), mx = Math.max(x1, x2); if (yy > B.y + 3 && yy < B.y + B.h - 3 && mx > B.x + 3 && mn < B.x + B.w - 3) lineCrosses++; }
+            else if (Math.abs(x1 - x2) < 0.5) { const xx = x1; const mn = Math.min(y1, y2), my = Math.max(y1, y2); if (xx > B.x + 3 && xx < B.x + B.w - 3 && my > B.y + 3 && mn < B.y + B.h - 3) lineCrosses++; }
+          }
+        }
+        check('anti-superposition : aucune ligne ne traverse une boîte', lineCrosses === 0);
+      }
       function flush() {
         resultsEl.innerHTML = checks.map((c) =>
           `<li class="${c.ok ? '' : 'fail'}"><span class="${c.ok ? 'ok' : 'ko'}">${c.ok ? '✔' : '✘'}</span><span>${c.name}</span></li>`
@@ -241,7 +270,15 @@
       function runTests(sc) {
         checks = [];
         applyScene(sc);
+        checkNoOverlaps();
         const html = () => card.shadowRoot.innerHTML;
+        const textY = (needle) => {
+          const t = Array.from(card.shadowRoot.querySelectorAll('text')).find((el) => el.textContent.trim() === needle);
+          return t ? Number(t.getAttribute('y')) : null;
+        };
+        const topXs = () => Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .filter((r) => r.getAttribute('y') === '10')
+          .map((r) => Number(r.getAttribute('x')));
 
         check('custom element <flow-card> défini', !!customElements.get('flow-card'));
         check('Shadow DOM avec <ha-card>', html().includes('<ha-card'));
@@ -267,6 +304,28 @@
           card.setConfig({ ...MONO, kw_threshold: 10000 });
           card.hass = makeHass();
           check('kw_threshold 10000 → 1400 W reste en W', card.shadowRoot.innerHTML.includes('>1400 W<'));
+          applyScene(sc);
+
+          // placement adaptatif (v0.3)
+          const xs = topXs();
+          check('placement : MPPT + Batterie centrés sur l’axe du MultiPlus (sans Aux DC)', xs.length === 2 && xs[0] === 220 && xs[1] === 368, xs.join(','));
+          check('placement : sources centrées sur le MultiPlus (micro 250, réseau 350)', textY('Onduleur') === 237 && textY('Réseau') === 337);
+          check('placement : AC OUT 1 remonté (Maison protégée 336)', textY('Maison protégée') === 336);
+          card.setConfig({ grid: 'sensor.grid_power', house: 'sensor.house_power' });
+          card.hass = makeHass();
+          check('placement : source unique centrée sur l’axe (réseau 287)', textY('Réseau') === 287 && textY('Maison protégée') === 336);
+          card.setConfig({ micro_in1: 'sensor.micro_in1_power', generator: 'sensor.generator_power' });
+          card.hass = makeHass();
+          check('placement : 2 sources centrées (micro 250, groupe 350)', textY('Onduleur') === 237 && textY('Générateur') === 337);
+          card.setConfig({ aux1: { name: 'Essentials', entity: 'sensor.critical_power' } });
+          card.hass = makeHass();
+          check('placement : charge AC OUT 1 unique (Essentials 336)', textY('Essentials') === 336);
+          card.setConfig({ out2: ['sensor.boiler_power'] });
+          card.hass = makeHass();
+          check('placement : AC OUT 2 seul → première position (190)', textY('Charge 1') === 177);
+          card.setConfig({ house: { entity: 'sensor.house_power', bus: 'ac_in' }, aux2: { entity: 'sensor.pool_power', bus: 'ac_in' } });
+          card.hass = makeHass();
+          check('placement : sous-Victron compact (Maison 457, Aux 2 557)', textY('Maison') === 444 && textY('Auxiliaire 2') === 544);
           applyScene(sc);
         }
 
@@ -313,15 +372,22 @@
           check('badge réseau protégé', html().includes('réseau protégé'));
           check('AC OUT 2 au-dessus d’AC OUT 1', yOf('AC out 2') < yOf('AC OUT 1'));
           check('AC IN 2 au-dessus d’AC IN 1', yOf('AC IN 2') < yOf('AC IN 1'));
-          // slots fixes : masquer aux2 / aux_dc ne déplace pas Maison protégée
-          const y1 = yOf('Maison protégée');
-          card.setConfig({ ...MASTER, aux2: null, aux_dc: { items: [] } });
+          // AC OUT 1 empilé sous AC OUT 2 : pas de superposition
+          const yOut1 = yOf('Maison protégée');
+          const yOut2Max = Math.max(yOf('Piscine') || 0, yOf('Chauffe-eau') || 0);
+          check('AC OUT 1 sous AC OUT 2 (pas de superposition)', yOut1 !== null && yOut1 > yOut2Max);
+          card.setConfig({ ...MASTER, aux_dc: { items: [] } });
           card.hass = makeHass();
-          const y2 = (() => {
-            const t2 = Array.from(card.shadowRoot.querySelectorAll('text')).find((el) => el.textContent.includes('Maison protégée'));
-            return t2 ? Number(t2.getAttribute('y')) : null;
-          })();
-          check('slots fixes : masquage sans décalage', y1 !== null && y1 === y2);
+          const xs2 = topXs();
+          check('placement : sans Aux DC → MPPT + Batterie centrés (220, 368)', xs2.length === 2 && xs2[0] === 220 && xs2[1] === 368, xs2.join(','));
+          applyScene(sc);
+          const xs3 = topXs();
+          check('placement : 3 blocs DC centrés sur l’axe (146, 294, 442)', xs3.length === 3 && xs3[0] === 146 && xs3[1] === 294 && xs3[2] === 442, xs3.join(','));
+          check('placement : AC OUT 2 compact (Chauffe-eau 190, Piscine 260)', textY('Chauffe-eau') === 177 && textY('Piscine') === 247);
+          card.setConfig({ ...MASTER, house: null });
+          card.hass = makeHass();
+          check('placement : sous-Victron sans Maison → Auxiliaire 1 seul (457)', textY('Auxiliaire 1') === 444);
+          applyScene(sc);
           check('mesures DC dans le bloc Victron', html().includes('>DC<') && html().includes('49,1V') && html().includes('−10,8A') && html().includes('−530W'));
           check('mesures AC out / AC in (V, A, W, Hz)', html().includes('>AC out<') && html().includes('>AC in<') && html().includes('228V') && html().includes('0,9A') && html().includes('200W') && html().includes('50,0Hz') && html().includes('−300W'));
         }
@@ -335,12 +401,11 @@
         // batterie : convention par défaut (+ charge → flux vers la batterie) + option reverse
         card.setConfig({ battery: { items: [{ entity: 'sensor.battery_power' }] }, inverter: { values: ['sensor.v_l1'], nominal: 5 } });
         card.hass = makeHass();
-        const dcRoute = () => Array.from(card.shadowRoot.querySelectorAll('.flow-route'))
-          .map((p) => p.getAttribute('d')).find((d) => d.startsWith('M324,144') || d.startsWith('M360,188'));
-        check('batterie + : charge (flux Victron → batterie)', (dcRoute() || '').startsWith('M360,188'));
+        const dcRoutes = () => Array.from(card.shadowRoot.querySelectorAll('.flow-route')).map((p) => p.getAttribute('d'));
+        check('batterie + : charge (flux Victron → batterie)', dcRoutes().some((d) => d.startsWith('M360,188 L360,162')) && dcRoutes().some((d) => d.startsWith('M360,162 L360,144')));
         card.setConfig({ battery: { items: [{ entity: 'sensor.battery_power', reverse: true }] }, inverter: { values: ['sensor.v_l1'], nominal: 5 } });
         card.hass = makeHass();
-        check('batterie reverse:true : flux inversé (batterie → Victron)', (dcRoute() || '').startsWith('M324,144') && card.shadowRoot.innerHTML.includes('>600 W<'));
+        check('batterie reverse:true : flux inversé (batterie → Victron)', dcRoutes().some((d) => d.startsWith('M360,144 L360,162')) && dcRoutes().some((d) => d.startsWith('M360,162 L360,188')) && card.shadowRoot.innerHTML.includes('>600 W<'));
         applyScene(sc);
 
         // robustesse : entité indisponible
@@ -405,7 +470,14 @@
         let gridBlock = blockByTitle('Réseau');
         const gridSw = gridBlock.querySelector('.block-head .switch input');
         gridSw.checked = true; gridSw.dispatchEvent(new Event('change', { bubbles: true }));
-        check('éditeur : activation Réseau (bloc ouvert, sans clé tant que vide)', !!blockByTitle('Réseau').querySelector('.block-body') && last().grid === undefined);
+        check('éditeur : activation Réseau → placeholder {} + bloc ouvert', !!blockByTitle('Réseau').querySelector('.block-body') && last().grid && typeof last().grid === 'object' && Object.keys(last().grid).length === 0);
+        // tuile vide : un bloc activé sans entité s'affiche malgré tout ('—')
+        const emptyCard = document.getElementById('card');
+        emptyCard.setConfig({ generator: {}, grid: 'sensor.grid_power', house: 'sensor.house_power' });
+        emptyCard.hass = makeHass();
+        const emptyTexts = Array.from(emptyCard.shadowRoot.querySelectorAll('text'));
+        check('tuile vide : générateur activé sans entité → affiché avec « — »',
+          emptyTexts.some((x) => x.textContent.trim() === 'Générateur') && emptyTexts.some((x) => x.textContent.trim() === '—'));
         setInput(blockByTitle('Réseau').querySelector('.spec input.inp'), 'sensor.grid_power');
         check('éditeur : entité seule → raccourci chaîne', last().grid === 'sensor.grid_power' && last().type === 'custom:flow-card');
 

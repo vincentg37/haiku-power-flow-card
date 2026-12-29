@@ -303,6 +303,7 @@ function readSpec(hass, spec, isTri) {
     return { w, phases: phaseOpt === true ? phaseSplit(w) : null };
   }
   if (Array.isArray(obj.values)) {
+    if (obj.values.length === 0) return { w: null, phases: null };
     const ws = obj.values.map(rd);
     if (ws.length !== 3 || ws.some((v) => v === null)) return null;
     let total = ws[0] + ws[1] + ws[2];
@@ -317,7 +318,9 @@ function readSpec(hass, spec, isTri) {
       phases: [{ l: 'L1', w: ws[0] }, { l: 'L2', w: ws[1] }, { l: 'L3', w: ws[2] }],
     };
   }
-  return null;
+  // Spécification présente (objet) mais sans entité ni valeurs : tuile vide affichée ('—').
+  // Permet d'afficher un bloc sélectionné même si son capteur n'est pas encore configuré.
+  return { w: null, phases: null };
 }
 
 /* ------------------------------------------------------------------ */
@@ -603,61 +606,131 @@ function renderSvg(scene) {
   const fp = (w) => formatPower(w, kwTh);
   const { acIn1, acIn2, acOut1, acOut2, mppt, batteries, auxDc } = scene;
 
-  // ---- Carte maître : slots fixes (viewBox 760 de large, calibré pour la colonne HA) ----
+  // ---- Carte maître adaptative (viewBox 760 de large, calibré pour la colonne HA) ----
   const AUXDC = 'var(--auxdc)';
-  const TOP = { y: 10, w: 132, h: 134, x: { mppt: 116, battery: 258, auxdc: 400 } };
+  const TOP = { y: 10, w: 132, h: 134, gap: 16 };
   const DC_Y = 162;
   const INV = { x: 244, y: 188, w: 232, h: 224, cx: 360, bottom: 412 };
   const PORT_UP = 240;   // AC in 2 (gauche) / AC out 2 (droite)
   const PORT_LOW = 338;  // AC in 1 (gauche) / AC out 1 (droite)
-  const LEFT_X = 6, RIGHT_X = 606, UNDER_X = 300, BOX_W = 142;
-  const BUS_IN = 190, BUS_OUT = 562, CH_OUT = 520;
+  const LEFT_X = 6, RIGHT_X = 606, BOX_W = 142;
+  const UNDER_X = INV.cx - BOX_W / 2; // zone sous le Victron centrée sur son axe
+  const BUS_IN = 190, BUS_OUT = 562, BUS_OUT2 = 520;
   const H_TRI = 132, H_MONO = 70;
-  const SLOT = {
-    gen_in2: [LEFT_X, 240, 'left2'],
-    micro_in1: [LEFT_X, 384, 'left'], grid: [LEFT_X, 528, 'left'], gen_in1: [LEFT_X, 672, 'left'],
-    aux1_out2: [RIGHT_X, 100, 'right'], aux2_out2: [RIGHT_X, 240, 'right'], micro_out2: [RIGHT_X, 384, 'right'],
-    house: [RIGHT_X, 528, 'right'], aux1_out1: [RIGHT_X, 672, 'right'], aux2_out1: [RIGHT_X, 816, 'right'], micro_out1: [RIGHT_X, 960, 'right'],
-    house_in: [UNDER_X, 516, 'under'], aux1_in: [UNDER_X, 660, 'under'], aux2_in: [UNDER_X, 804, 'under'],
-  };
+  const STEP_Y = 120;
+  const INV_CY = INV.y + INV.h / 2;   // centre vertical du MultiPlus (ancre)
+  const COL_SPACE = 30;               // écart entre boîtes d'une colonne centrée
+  const CENTER_MIN_TOP = DC_Y + 18;   // la colonne ne remonte pas sur le bus DC
 
   const boxH = (e) => (e.phases ? H_TRI : H_MONO);
 
-  // ---- Placement sur les slots fixes (masquage : les slots absents restent vides) ----
-  const assigned = { in1: [], in2: [], out1: [], out2: [], under: [] };
-  const usedSlots = new Set();
-  let rightOverflow = 0, underOverflow = 0;
-  const place = (arr, zone, preferred) => {
-    for (const e of arr) {
-      const sp = SLOT[e.slot];
-      if (!sp) continue;
-      const isUnder = e.slot.endsWith('_in');
-      if (isUnder !== (zone === 'under')) continue;
-      assigned[zone].push({ e, p: sp });
-      usedSlots.add(e.slot);
-    }
-    for (const e of arr) {
-      if (SLOT[e.slot]) continue;
-      const isUnder = e.slot.endsWith('_in');
-      let p = null;
-      if (preferred) {
-        const s = preferred.find((k) => !usedSlots.has(k));
-        if (s) { usedSlots.add(s); p = SLOT[s]; }
-      }
-      if (!p) {
-        if (isUnder) { p = [UNDER_X, 948 + underOverflow * 144, 'under']; underOverflow += 1; }
-        else { p = [RIGHT_X, 1104 + rightOverflow * 144, 'right']; rightOverflow += 1; }
-      }
-      assigned[zone].push({ e, p });
-    }
+  // ---- Placement adaptatif : chaque zone verticale est une pile sans trou ----
+  // Les entités présentes occupent les positions successives de la zone à partir du
+  // haut (dans l'ordre sémantique des slots). Les éléments hors slots (listes out1 /
+  // out2) remplissent d'abord les slots libres préférés de leur zone, puis débordent
+  // sous la colonne de droite.
+  const ZONES = {
+    in2: { x: LEFT_X, mode: 'left2', ys: [240], keys: ['gen_in2'] },
+    in1: { x: LEFT_X, mode: 'left', ys: [336, 468, 600], keys: ['micro_in1', 'grid', 'gen_in1'], centered: true },
+    out1: {
+      x: RIGHT_X, mode: 'right', ys: [468, 612, 756, 900],
+      keys: ['house', 'aux1_out1', 'aux2_out1', 'micro_out1'], prefs: ['aux1_out1', 'aux2_out1'], belowZone: 'out2',
+    },
+    out2: {
+      x: RIGHT_X, mode: 'right', ys: [190, 260, 330],
+      keys: ['aux1_out2', 'aux2_out2', 'micro_out2'], prefs: ['aux1_out2', 'aux2_out2'],
+    },
+    under: { x: UNDER_X, mode: 'under', ys: [468, 604, 740], keys: ['house_in', 'aux1_in', 'aux2_in'], stackBelow: true },
   };
-  const in1Left = acIn1.filter((e) => !e.slot.endsWith('_in'));
-  const underList = acIn1.filter((e) => e.slot.endsWith('_in'));
-  place(in1Left, 'in1', null);
-  place(underList, 'under', ['aux1_in', 'aux2_in']);
-  place(acIn2, 'in2', null);
-  place(acOut1, 'out1', ['house', 'aux1_out1', 'aux2_out1']);
-  place(acOut2, 'out2', ['aux1_out2', 'aux2_out2']);
+
+  const assigned = { in1: [], in2: [], out1: [], out2: [], under: [] };
+  const rightOverflow = [];
+  // Colonne centrée verticalement sur le MultiPlus : les boîtes présentes sont
+  // réparties autour du centre du MultiPlus (et jamais au-dessus du bus DC).
+  const columnCenters = (heights, minTop = CENTER_MIN_TOP) => {
+    const total = heights.reduce((a, b) => a + b, 0) + COL_SPACE * Math.max(0, heights.length - 1);
+    let top = INV_CY - total / 2;
+    if (top < minTop) top = minTop;
+    const ys = [];
+    let y = top;
+    heights.forEach((h) => { ys.push(y + h / 2); y += h + COL_SPACE; });
+    return ys;
+  };
+  const placeZone = (zone, list) => {
+    const z = ZONES[zone];
+    const slotted = new Map();
+    const extras = [];
+    for (const e of list) {
+      const rank = z.keys.indexOf(e.slot);
+      if (rank >= 0) slotted.set(rank, e);
+      else extras.push(e);
+    }
+    const free = (z.prefs || z.keys).map((k) => z.keys.indexOf(k)).filter((r) => r >= 0 && !slotted.has(r));
+    const pending = [];
+    for (const e of extras) {
+      const rank = free.shift();
+      if (rank !== undefined) slotted.set(rank, e);
+      else pending.push(e);
+    }
+    const ranks = Array.from(slotted.keys()).sort((a, b) => a - b);
+    const ordered = ranks.map((r) => slotted.get(r));
+    if (z.belowZone) {
+      const other = assigned[z.belowZone] || [];
+      let startY = PORT_LOW - 24;
+      if (other.length) startY = Math.max(...other.map((it) => it.p[1] + boxH(it.e) / 2)) + 14;
+      let y = startY;
+      ordered.forEach((it) => {
+        const h = boxH(it);
+        const center = y + h / 2;
+        y += h + 26;
+        assigned[zone].push({ e: it, p: [z.x, center, z.mode] });
+      });
+      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      return;
+    }
+    if (z.stackBelow) {
+      let y = INV.bottom + 10;
+      ordered.forEach((it) => {
+        const h = boxH(it);
+        const center = y + h / 2;
+        y += h + 30;
+        assigned[zone].push({ e: it, p: [z.x, center, z.mode] });
+      });
+      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      return;
+    }
+    if (z.centered) {
+      let minTop = CENTER_MIN_TOP;
+      if (zone === 'in1' && assigned.in2.length) {
+        minTop = Math.max(...assigned.in2.map((it) => it.p[1] + boxH(it.e) / 2)) + 18;
+      }
+      const centers = columnCenters(ordered.map((it) => boxH(it)), minTop);
+      ordered.forEach((it, i) => assigned[zone].push({ e: it, p: [z.x, centers[i], z.mode] }));
+      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      return;
+    }
+    if (z.prefs) {
+      ordered.forEach((it, i) => assigned[zone].push({ e: it, p: [z.x, z.ys[i], z.mode] }));
+      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      return;
+    }
+    // zones restantes : remplissage par le haut (sans trou).
+    const start = 0;
+    ordered.concat(pending).forEach((e, i) => {
+      const idx = start + i;
+      const y = idx < z.ys.length ? z.ys[idx] : z.ys[z.ys.length - 1] + (idx - z.ys.length + 1) * STEP_Y;
+      assigned[zone].push({ e, p: [z.x, y, z.mode] });
+    });
+  };
+  placeZone('in2', acIn2);
+  placeZone('in1', acIn1.filter((e) => !e.slot.endsWith('_in')));
+  placeZone('under', acIn1.filter((e) => e.slot.endsWith('_in')));
+  placeZone('out2', acOut2);
+  placeZone('out1', acOut1);
+  const rightOverflowBase = ZONES.out1.ys[ZONES.out1.ys.length - 1];
+  rightOverflow.forEach((item, i) => {
+    assigned[item.zone].push({ e: item.e, p: [RIGHT_X, rightOverflowBase + (i + 1) * STEP_Y, 'right'] });
+  });
 
   // ---- Puissances nettes ----
   const mpptTotal = scene.mpptTotal ?? mppt.reduce((a, t) => a + t.w, 0);
@@ -667,6 +740,18 @@ function renderSvg(scene) {
   const auxDisplayTotal = scene.auxDisplayTotal ?? auxDc.reduce((a, b) => a + b.w, 0);
   const dcNet = mpptTotal + batTotal + auxTotal;
   const hasDc = mppt.length > 0 || batteries.length > 0 || auxDc.length > 0;
+
+  // Rangée DC supérieure : seuls les blocs présents sont affichés, centrés sur l'axe
+  // du MultiPlus (MPPT / Batterie / Auxiliaire DC dans l'ordre fixe, écart constant).
+  const topIds = [];
+  if (mppt.length) topIds.push('mppt');
+  if (batteries.length) topIds.push('battery');
+  if (auxDc.length) topIds.push('auxdc');
+  const topSpan = topIds.length * TOP.w + Math.max(0, topIds.length - 1) * TOP.gap;
+  const topLeft = Math.round(INV.cx - topSpan / 2);
+  const topX = {};
+  topIds.forEach((id, i) => { topX[id] = topLeft + i * (TOP.w + TOP.gap); });
+  const topCenter = (id) => topX[id] + TOP.w / 2;
   const in1Net = acIn1.reduce((t, e) => t + towardBus(e), 0);
   const in2Net = acIn2.reduce((t, e) => t + towardBus(e), 0);
   const out1Net = acOut1.reduce((t, e) => t + towardBus(e), 0);
@@ -687,7 +772,7 @@ function renderSvg(scene) {
 
   // ---- Segments de bus cumulés (identiques à la version précédente) ----
   const merged = new Set();
-  const drawBusSegments = (axis, fixed, nodes, color, r = 14) => {
+  const drawBusSegments = (axis, fixed, nodes, color, r = 14, mergeStubs = true) => {
     const sorted = nodes.slice().sort((a, b) => a.pos - b.pos);
     const point = (pos) => (axis === 'y' ? [fixed, pos] : [pos, fixed]);
     const segs = [];
@@ -699,8 +784,8 @@ function renderSvg(scene) {
     segs.forEach((seg, k) => {
       if (seg.a.pos === seg.b.pos) return;
       const pts = [point(seg.a.pos), point(seg.b.pos)];
-      if (k === 0 && seg.a.stub) { pts.unshift(seg.a.stub); merged.add(seg.a.id); }
-      if (k === segs.length - 1 && seg.b.stub && ((seg.acc >= 0) !== (seg.b.inj > 0))) {
+      if (mergeStubs && k === 0 && seg.a.stub) { pts.unshift(seg.a.stub); merged.add(seg.a.id); }
+      if (mergeStubs && k === segs.length - 1 && seg.b.stub && ((seg.acc >= 0) !== (seg.b.inj > 0))) {
         pts.push(seg.b.stub);
         merged.add(seg.b.id);
       }
@@ -725,10 +810,10 @@ function renderSvg(scene) {
   if (hasDc) {
     const topBottom = TOP.y + TOP.h;
     const nodes = [];
-    if (mppt.length) nodes.push({ pos: 182, inj: mpptTotal, id: 'mppt', stub: [182, topBottom] });
-    if (batteries.length) nodes.push({ pos: 324, inj: batTotal, id: 'bat', stub: [324, topBottom] });
+    if (mppt.length) { const cx = topCenter('mppt'); nodes.push({ pos: cx, inj: mpptTotal, id: 'mppt', stub: [cx, topBottom] }); }
+    if (batteries.length) { const cx = topCenter('battery'); nodes.push({ pos: cx, inj: batTotal, id: 'bat', stub: [cx, topBottom] }); }
     nodes.push({ pos: INV.cx, inj: -dcNet, id: 'inv', stub: [INV.cx, INV.y] });
-    if (auxDc.length) nodes.push({ pos: 466, inj: auxTotal, id: 'auxdc', stub: [466, topBottom] });
+    if (auxDc.length) { const cx = topCenter('auxdc'); nodes.push({ pos: cx, inj: auxTotal, id: 'auxdc', stub: [cx, topBottom] }); }
     drawBusSegments('x', DC_Y, nodes, COLORS.battery, 10);
     nodes.forEach((n) => {
       if (merged.has(n.id)) return;
@@ -757,40 +842,44 @@ function renderSvg(scene) {
 
   // ---- AC IN 1 (onduleur PV en haut, réseau, groupe) + charges sur AC in (piquage sous le Victron) ----
   if (acIn1.length) {
-    const nodes = [{ pos: PORT_LOW, inj: -in1Net, id: 'portIn1', stub: [INV.x, PORT_LOW] }];
-    assigned.in1.forEach((it) => nodes.push(entityNode(it, LEFT_X + BOX_W)));
+    const nodes = [{ pos: PORT_LOW, inj: -in1Net, id: 'portIn1' }, ...assigned.in1.map((it) => entityNode(it, LEFT_X + BOX_W))];
     assigned.under.forEach((it) => nodes.push(entityNode(it, UNDER_X)));
-    drawBusSegments('y', BUS_IN, nodes, COLORS.grid);
+    drawBusSegments('y', BUS_IN, nodes, COLORS.grid, 14, false);
+    // Sens du flux au port : surplus du bus (in1Net > 0, import) → bus vers MultiPlus ;
+    // déficit (in1Net < 0, export) → MultiPlus vers bus.
+    p.push(flow(in1Net < 0 ? `M${INV.x},${PORT_LOW} L${BUS_IN},${PORT_LOW}` : `M${BUS_IN},${PORT_LOW} L${INV.x},${PORT_LOW}`, COLORS.grid, Math.abs(in1Net)));
+    p.push(`<circle cx="${BUS_IN}" cy="${PORT_LOW}" r="3" fill="${COLORS.grid}"/>`);
     assigned.in1.forEach((it) => link(it, LEFT_X + BOX_W, BUS_IN));
     assigned.under.forEach((it) => link(it, UNDER_X, BUS_IN));
     p.push(`<text class="bus-label" x="${INV.x - 8}" y="${PORT_LOW - 24}" text-anchor="end">AC IN 1</text>`);
     p.push(`<text class="net-label" x="${INV.x - 8}" y="${PORT_LOW - 10}" text-anchor="end">${in1Net >= 0 ? '→' : '←'} ${fp(Math.abs(in1Net))}</text>`);
   }
 
-  // ---- AC OUT 1 (protégé) : canal depuis le port bas, bus à x=562 ----
+  // ---- AC OUT 1 (protégé) : canal direct du port bas vers le bus à x=562 ----
   if (assigned.out1.length) {
-    const pts = [[INV.x + INV.w, PORT_LOW], [CH_OUT, PORT_LOW], [CH_OUT, 528], [BUS_OUT, 528]];
-    p.push(flow(roundedPath(out1Net > 0 ? pts.slice().reverse() : pts, 10), COLORS.house, out1Net));
-    p.push(`<circle cx="${BUS_OUT}" cy="528" r="3" fill="${COLORS.house}"/>`);
-    const nodes = [{ pos: 528, inj: -out1Net, id: 'portOut1' }, ...assigned.out1.map((it) => entityNode(it, RIGHT_X))];
-    drawBusSegments('y', BUS_OUT, nodes, COLORS.house);
+    p.push(flow(out1Net <= 0
+      ? `M${INV.x + INV.w},${PORT_LOW} L${BUS_OUT},${PORT_LOW}`
+      : `M${BUS_OUT},${PORT_LOW} L${INV.x + INV.w},${PORT_LOW}`, COLORS.house, out1Net));
+    p.push(`<circle cx="${BUS_OUT}" cy="${PORT_LOW}" r="3" fill="${COLORS.house}"/>`);
+    const nodes = [{ pos: PORT_LOW, inj: -out1Net, id: 'portOut1' }, ...assigned.out1.map((it) => entityNode(it, RIGHT_X))];
+    drawBusSegments('y', BUS_OUT, nodes, COLORS.house, 14, false);
     assigned.out1.forEach((it) => link(it, RIGHT_X, BUS_OUT));
     p.push(`<text class="bus-label" x="482" y="312" style="font-size:${parallel ? 8 : 10}px;letter-spacing:${parallel ? 0 : 0.2}px">AC OUT 1 · ${parallel ? 'réseau protégé' : 'protégé'}</text>`);
     p.push(`<text class="net-label" x="484" y="325">${out1Net <= 0 ? '→' : '←'} ${fp(Math.abs(out1Net))}</text>`);
   }
 
-  // ---- AC OUT 2 (optionnel, au-dessus) : port haut, bus à x=562 ----
+  // ---- AC OUT 2 (optionnel, au-dessus) : port haut, bus propre (séparé d'AC OUT 1) ----
   if (assigned.out2.length) {
     p.push(flow(out2Net <= 0
-      ? `M${INV.x + INV.w},${PORT_UP} L${BUS_OUT},${PORT_UP}`
-      : `M${BUS_OUT},${PORT_UP} L${INV.x + INV.w},${PORT_UP}`, COLORS.house, out2Net));
-    p.push(`<circle cx="${BUS_OUT}" cy="${PORT_UP}" r="3" fill="${COLORS.house}"/>`);
+      ? `M${INV.x + INV.w},${PORT_UP} L${BUS_OUT2},${PORT_UP}`
+      : `M${BUS_OUT2},${PORT_UP} L${INV.x + INV.w},${PORT_UP}`, COLORS.house, out2Net));
+    p.push(`<circle cx="${BUS_OUT2}" cy="${PORT_UP}" r="3" fill="${COLORS.house}"/>`);
     const nodes = [{ pos: PORT_UP, inj: -out2Net, id: 'portOut2' }, ...assigned.out2.map((it) => entityNode(it, RIGHT_X))];
-    drawBusSegments('y', BUS_OUT, nodes, COLORS.house);
-    assigned.out2.forEach((it) => link(it, RIGHT_X, BUS_OUT));
-    p.push(`<text class="bus-label" x="484" y="220" style="font-size:10px">AC out 2</text>`);
+    drawBusSegments('y', BUS_OUT2, nodes, COLORS.house, 14, false);
+    assigned.out2.forEach((it) => link(it, RIGHT_X, BUS_OUT2));
+    p.push(`<text class="bus-label" x="482" y="220" style="font-size:10px">AC out 2</text>`);
     p.push(`<text class="badge-label warn" x="552" y="220" style="font-size:8.5px">optionnel</text>`);
-    p.push(`<text class="net-label" x="484" y="232">${out2Net <= 0 ? '→' : '←'} ${fp(Math.abs(out2Net))}</text>`);
+    p.push(`<text class="net-label" x="482" y="232">${out2Net <= 0 ? '→' : '←'} ${fp(Math.abs(out2Net))}</text>`);
   }
 
   // ---- Zone sous le Victron : Maison / Auxiliaires sur AC in ----
@@ -799,7 +888,7 @@ function renderSvg(scene) {
       const topY = Math.min(...assigned.under.map((it) => it.p[1] - boxH(it.e) / 2));
       p.push(`<text class="badge-label" x="${UNDER_X}" y="${topY - 12}" style="font-size:9.5px">liaison directe // · non protégé</text>`);
     } else {
-      p.push(`<text class="badge-label" x="300" y="426" style="font-size:9.5px">liaison directe //</text>`);
+      p.push(`<text class="badge-label" x="${UNDER_X}" y="426" style="font-size:9.5px">liaison directe //</text>`);
     }
   } else if (assigned.under.length) {
     const topY = Math.min(...assigned.under.map((it) => it.p[1] - boxH(it.e) / 2));
@@ -856,7 +945,7 @@ function renderSvg(scene) {
     `<text class="inv-total-label" x="${x + 14}" y="${y + 124}" style="font-size:12px">Total</text>` +
     `<text class="box-value" x="${x + w - 10}" y="${y + 124}" text-anchor="end" fill="${color}" style="font-size:13px">${fp(value)}</text>`;
   if (mppt.length) {
-    const x = TOP.x.mppt, y = TOP.y, w = TOP.w;
+    const x = topX.mppt, y = TOP.y, w = TOP.w;
     const y0 = y + 54 + (4 - mppt.length) * 8;
     const rows = mppt.map((t, i) =>
       `<text class="box-sub" x="${x + 10}" y="${y0 + i * 15}" style="font-size:10.5px">${escapeXml(shortRow(t.name))}</text>` +
@@ -871,7 +960,7 @@ function renderSvg(scene) {
       ${total}`);
   }
   if (batteries.length) {
-    const x = TOP.x.battery, y = TOP.y, w = TOP.w;
+    const x = topX.battery, y = TOP.y, w = TOP.w;
     const single = batteries.length === 1;
     const socB = batteries.find((b) => b.soc !== null && b.soc !== undefined);
     const sub = single
@@ -889,7 +978,7 @@ function renderSvg(scene) {
       ${body}`);
   }
   if (auxDc.length) {
-    const x = TOP.x.auxdc, y = TOP.y, w = TOP.w;
+    const x = topX.auxdc, y = TOP.y, w = TOP.w;
     const y0 = y + 54 + (4 - auxDc.length) * 8;
     const rows = auxDc.map((a, i) =>
       `<text class="box-sub" x="${x + 10}" y="${y0 + i * 15}" style="font-size:10px">${escapeXml(shortRow(a.name, 8))}</text>` +
@@ -1089,7 +1178,14 @@ class FlowCard extends HTMLElement {
     const host = this.shadowRoot.querySelector('[data-scene]');
     if (!host) return;
     host.innerHTML = renderSvg(scene);
-    this._particles.sync(host.querySelector('svg'));
+    const svgEl = host.querySelector('svg');
+    // Réserve la hauteur dès le rendu (ratio du viewBox) pour éviter tout
+    // chevauchement en vue masonry / sections avant la mesure du navigateur.
+    if (svgEl) {
+      const vb = (svgEl.getAttribute('viewBox') || '').split(' ');
+      if (vb.length === 4 && Number(vb[2]) && Number(vb[3])) host.style.aspectRatio = `${vb[2]} / ${vb[3]}`;
+    }
+    this._particles.sync(svgEl);
   }
 }
 
@@ -1558,7 +1654,7 @@ function uiWritePowerSpec(config, path, model, extras) {
 /* ---- Blocs / sections ---- */
 
 function uiOptionalBlock(editor, o) {
-  const sw = uiSwitch(o.open, '', (v) => editor._toggleBlock(o.key, o.path, v));
+  const sw = uiSwitch(o.open, '', (v) => editor._toggleBlock(o.key, o.path, v, o.placeholder));
   const head = uiEl('div', { class: 'block-head' }, [
     o.icon ? uiIcon(o.icon, 18) : null,
     uiEl('div', { class: 'block-titles' }, [
@@ -1601,7 +1697,7 @@ function uiBuildPowerBlock(editor, o) {
     editor._applySpec(path, specEd.read(), extras, immediate);
   };
   return uiOptionalBlock(editor, {
-    key: o.key, path, title: o.title, hint: o.hint, icon: o.icon, open,
+    key: o.key, path, title: o.title, hint: o.hint, icon: o.icon, open, placeholder: {},
     body: (host) => {
       for (const ex of o.extras || []) {
         if (ex.type === 'text') {
@@ -2382,9 +2478,10 @@ class FlowCardEditor extends HTMLElement {
     this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: out }, bubbles: true, composed: true }));
   }
 
-  _toggleBlock(key, path, on) {
+  _toggleBlock(key, path, on, placeholder) {
     if (on) {
       this._open.add(key);
+      if (placeholder !== undefined) uiCfgSet(this._config, path, placeholder);
     } else {
       this._open.delete(key);
       if (path) uiCfgDelete(this._config, path);
