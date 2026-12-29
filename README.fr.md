@@ -4,9 +4,9 @@
 
 Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diagramme animé des flux d'énergie** d'une installation Victron MultiPlus / Quattro : sources, bus DC, onduleur, bus AC in / AC out et consommateurs.
 
-![haiku-power-flow-card — démo animée des flux d'énergie](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/flowcard-demo.gif?v=3)
+![haiku-power-flow-card — démo animée des flux d'énergie](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.gif)
 
-*Rendu animé (GIF, dernière version) : réseau et maison triphasés, MultiPlus monophasé avec puissance délivrée et mesures DC / AC, onduleur PV sur AC in, maison sur le réseau, charges protégées sur AC out 1, 2 trackers MPPT et batterie. Le sens des particules suit le signe de chaque capteur, la vitesse dépend de la puissance ; l'animation est fluide et n'est pas redémarrée par les mises à jour des capteurs.*
+*Rendu animé (GIF, dernière version) : tous les blocs et options activés — système et Victron triphasés (L1/L2/L3 + Total) avec mesures DC / AC, générateur sur AC IN 2, onduleurs PV sur AC IN 1 / AC OUT 1 / AC OUT 2, maison sur AC IN, charges out1/out2, 4 trackers MPPT, 2 batteries et 4 entrées Auxiliaire DC. Le sens des particules suit le signe de chaque capteur, la vitesse dépend de la puissance ; l'animation est fluide et n'est pas redémarrée par les mises à jour des capteurs. Voir l'[exemple complet — toutes les options](#exemple-complet--toutes-les-options) pour la configuration YAML.*
 
 - **Un seul fichier, zéro dépendance, pas de build** : `flowcard.js` est un simple module ES (~103 Ko).
 - **Disposition adaptative** : le MultiPlus est le pivot central ; les blocs DC du haut sont centrés sur son axe, sources et charges sont réparties autour, et la carte est coupée en bas après le dernier élément visible — pas de blanc inutile ni de chevauchement.

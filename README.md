@@ -4,9 +4,9 @@
 
 A lightweight, dependency-free Home Assistant Lovelace card that renders an **animated energy flow diagram** for Victron MultiPlus / Quattro installations: sources, DC bus, inverter, AC in / AC out buses and loads.
 
-![haiku-power-flow-card — animated energy flow demo](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/flowcard-demo.gif?v=3)
+![haiku-power-flow-card — animated energy flow demo](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.gif)
 
-*Animated rendering (GIF, latest version): three-phase grid and house, single-phase MultiPlus with delivered power and DC / AC measurements, PV inverter on AC in, house on the grid, protected loads on AC out 1, 2 MPPT trackers and battery. Particle direction follows the sign of each sensor, speed scales with power; the animation is smooth and is not restarted by sensor updates.*
+*Animated rendering (GIF, latest version): all blocks and options enabled — three-phase system and Victron (L1/L2/L3 + Total) with DC / AC measurements, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, out1/out2 loads, 4 MPPT trackers, 2 batteries and 4 DC auxiliary inputs. Particle direction follows the sign of each sensor, speed scales with power; the animation is smooth and is not restarted by sensor updates. See [Full example — all options](#full-example--all-options) for the YAML configuration.*
 
 - **One file, zero dependency, no build**: `flowcard.js` is a plain ES module (~103 KB).
 - **Adaptive layout**: the MultiPlus is the central hub; the top DC blocks are centered on its axis, sources and loads are distributed around it, and the card is cropped at the bottom after the last visible element — no useless blank space and no overlaps.
