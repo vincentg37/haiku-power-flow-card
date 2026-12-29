@@ -104,6 +104,10 @@ Un exemple complet et commenté est disponible dans [`config.example.yaml`](http
 
 La carte embarque son propre élément de configuration Lovelace (`getConfigElement` / `getStubConfig`) : **Modifier** la carte dans un tableau de bord ouvre une interface graphique au lieu du YAML brut :
 
+![Éditeur visuel de la carte — section Général et aperçu en direct](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-general.png)
+
+*L'éditeur visuel (à gauche) met à jour l'aperçu de la carte (à droite) en direct.*
+
 - **Général** — titre, en-tête, modes de phases (`system`, `victron`, `acout1`), topologie (`serie` / `parallele`) et `kw_threshold` (préréglages 1 / 100 / 1000 / 10000 W ou valeur personnalisée).
 - **Réseau & AC IN** — réseau, groupe électrogène (AC IN 1 ou AC IN 2 dédié) et onduleur PV sur AC IN 1.
 - **Maison & AC OUT 1** — maison (AC OUT 1 protégée ou `bus: ac_in` non protégée), auxiliaires 1 / 2 (nom, bus), onduleur PV sur AC OUT 1 et liste de charges `out1`.
@@ -111,6 +115,10 @@ La carte embarque son propre élément de configuration Lovelace (`getConfigElem
 - **Énergie DC** — blocs MPPT, batterie et auxiliaire DC : entité `total` optionnelle, jusqu'à 4 lignes chacun (nom, entité, SOC pour les batteries, `invert`, `reverse`), ajout / suppression de lignes.
 - **MultiPlus (onduleur)** — valeurs affichées (1 entité ou 3 phases), total, kVA nominal, surcharge `phases` et mesures optionnelles DC / AC sortie / AC entrée.
 - **Avancé** — ancienne clé `ev`.
+
+| Charges et bus auxiliaires (`bus`, valeurs triphasées) | Blocs DC (MPPT, batteries, auxiliaire DC) |
+|---|---|
+| ![Section Maison & AC OUT 1](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-loads.png) | ![Section Énergie DC](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-dc.png) |
 
 Chaque bloc optionnel dispose d'un interrupteur : le désactiver retire sa clé de la configuration. Les champs de puissance acceptent une entité unique ou trois entités par phase + total optionnel, avec les options `invert` / `phases`. Les sections sans contenu démarrent repliées, les clés inconnues sont conservées et chaque modification met à jour l'aperçu de la carte en direct (l'éditeur YAML reste accessible via « Afficher l'éditeur de code » dans la boîte de dialogue). Les options non exposées par l'éditeur (variables CSS de couleur, `invert` / `reverse` sur le `total` d'un bloc DC) restent modifiables en YAML.
 

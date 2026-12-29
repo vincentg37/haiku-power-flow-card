@@ -104,6 +104,10 @@ A fully commented example is available in [`config.example.yaml`](https://github
 
 The card ships its own Lovelace configuration element (`getConfigElement` / `getStubConfig`), so **Edit card** in a dashboard opens a graphical editor instead of raw YAML:
 
+![Visual card editor — Général section and live preview](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-general.png)
+
+*The visual editor (left) updates the card preview (right) live.*
+
 - **Général** — title, header, phase modes (`system`, `victron`, `acout1`), topology (`serie` / `parallele`) and `kw_threshold` (presets 1 / 100 / 1000 / 10000 W or custom value).
 - **Réseau & AC IN** — grid, generator (AC IN 1 or dedicated AC IN 2) and PV inverter on AC IN 1.
 - **Maison & AC OUT 1** — house (protected AC OUT 1 or non-protected `bus: ac_in`), auxiliary 1 / 2 (name, bus), PV inverter on AC OUT 1 and the `out1` load list.
@@ -111,6 +115,10 @@ The card ships its own Lovelace configuration element (`getConfigElement` / `get
 - **Énergie DC** — MPPT, battery and DC auxiliary blocks: optional `total` entity, up to 4 rows each (name, entity, SOC for batteries, `invert`, `reverse`), add / remove rows.
 - **MultiPlus (onduleur)** — displayed values (1 entity or 3 phases), total, nominal kVA, `phases` override and the optional DC / AC out / AC in measurements.
 - **Avancé** — legacy `ev` key.
+
+| Loads and auxiliary buses (`bus`, three-phase values) | DC blocks (MPPT, batteries, DC auxiliary) |
+|---|---|
+| ![Maison & AC OUT 1 section](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-loads.png) | ![Énergie DC section](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-dc.png) |
 
 Each optional block has an on/off switch: switching it off removes its key from the configuration. Power fields accept either one entity or three phase entities + optional total, with `invert` / `phases` options. Empty sections start collapsed, unknown keys are preserved, and every change updates the card preview live (the YAML editor remains available through **Show code editor** in the dialog). Options not exposed by the editor (CSS colour variables, `invert` / `reverse` on a DC block `total`) can still be edited in YAML.
 
