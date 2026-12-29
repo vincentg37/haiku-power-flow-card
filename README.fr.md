@@ -4,7 +4,7 @@
 
 Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diagramme animé des flux d'énergie** d'une installation Victron MultiPlus / Quattro : sources, bus DC, onduleur, bus AC in / AC out et consommateurs.
 
-![haiku-power-flow-card — démo animée des flux d'énergie](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/flowcard-demo.gif)
+![haiku-power-flow-card — démo animée des flux d'énergie](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/flowcard-demo.gif?v=3)
 
 *Rendu animé (GIF, dernière version) : réseau et maison triphasés, MultiPlus monophasé avec puissance délivrée et mesures DC / AC, onduleur PV sur AC in, maison sur le réseau, charges protégées sur AC out 1, 2 trackers MPPT et batterie. Le sens des particules suit le signe de chaque capteur, la vitesse dépend de la puissance ; l'animation est fluide et n'est pas redémarrée par les mises à jour des capteurs.*
 
