@@ -638,7 +638,7 @@ function renderSvg(scene) {
     },
     out2: {
       x: RIGHT_X, mode: 'right', ys: [190, 260, 330],
-      keys: ['aux1_out2', 'aux2_out2', 'micro_out2'], prefs: ['aux1_out2', 'aux2_out2'],
+      keys: ['aux1_out2', 'aux2_out2', 'micro_out2'], prefs: ['aux1_out2', 'aux2_out2'], stackTop: true,
     },
     under: { x: UNDER_X, mode: 'under', ys: [468, 604, 740], keys: ['house_in', 'aux1_in', 'aux2_in'], stackBelow: true },
   };
@@ -706,6 +706,18 @@ function renderSvg(scene) {
       }
       const centers = columnCenters(ordered.map((it) => boxH(it)), minTop);
       ordered.forEach((it, i) => assigned[zone].push({ e: it, p: [z.x, centers[i], z.mode] }));
+      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      return;
+    }
+    if (z.stackTop) {
+      // AC OUT 2 : empilé sous la rangée DC du haut, avec un vrai écart entre les tuiles.
+      let y = TOP.y + TOP.h + 16;
+      ordered.forEach((it) => {
+        const h = boxH(it);
+        const center = y + h / 2;
+        y += h + 24;
+        assigned[zone].push({ e: it, p: [z.x, center, z.mode] });
+      });
       pending.forEach((e) => rightOverflow.push({ e, zone }));
       return;
     }

@@ -322,7 +322,7 @@
           check('placement : charge AC OUT 1 unique (Essentials 336)', textY('Essentials') === 336);
           card.setConfig({ out2: ['sensor.boiler_power'] });
           card.hass = makeHass();
-          check('placement : AC OUT 2 seul → première position (190)', textY('Charge 1') === 177);
+          check('placement : AC OUT 2 seul → première position (195)', textY('Charge 1') === 182);
           card.setConfig({ house: { entity: 'sensor.house_power', bus: 'ac_in' }, aux2: { entity: 'sensor.pool_power', bus: 'ac_in' } });
           card.hass = makeHass();
           check('placement : sous-Victron compact (Maison 457, Aux 2 557)', textY('Maison') === 444 && textY('Auxiliaire 2') === 544);
@@ -383,7 +383,7 @@
           applyScene(sc);
           const xs3 = topXs();
           check('placement : 3 blocs DC centrés sur l’axe (146, 294, 442)', xs3.length === 3 && xs3[0] === 146 && xs3[1] === 294 && xs3[2] === 442, xs3.join(','));
-          check('placement : AC OUT 2 compact (Chauffe-eau 190, Piscine 260)', textY('Chauffe-eau') === 177 && textY('Piscine') === 247);
+          check('placement : AC OUT 2 espacé (Chauffe-eau 195, Piscine 289)', textY('Chauffe-eau') === 182 && textY('Piscine') === 276);
           card.setConfig({ ...MASTER, house: null });
           card.hass = makeHass();
           check('placement : sous-Victron sans Maison → Auxiliaire 1 seul (457)', textY('Auxiliaire 1') === 444);
