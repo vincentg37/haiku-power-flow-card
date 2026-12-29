@@ -8,7 +8,7 @@ A lightweight, dependency-free Home Assistant Lovelace card that renders an **an
 
 *Animated rendering (GIF, latest version): three-phase grid and house, single-phase MultiPlus with delivered power and DC / AC measurements, PV inverter on AC in, house on the grid, protected loads on AC out 1, 2 MPPT trackers and battery. Particle direction follows the sign of each sensor, speed scales with power; the animation is smooth and is not restarted by sensor updates.*
 
-- **One file, zero dependency, no build**: `flowcard.js` is a plain ES module (~43 KB).
+- **One file, zero dependency, no build**: `flowcard.js` is a plain ES module (~103 KB).
 - **Fixed master layout**: every possible block has a fixed slot (matching the validated master diagram); missing elements are masked and the card is cropped at the bottom after the last visible element — nothing moves when a load or source is added.
 - **Smooth animated flows**: particles follow each cable in the real direction of power, speed scales with power, and the animation is not restarted by sensor updates.
 - **Cumulative bus segments**: a source feeds the bus, a load draws from it; each segment of the bus shows the actual power flowing through it.
@@ -16,12 +16,14 @@ A lightweight, dependency-free Home Assistant Lovelace card that renders an **an
 - **Full DC zone**: MPPT block (up to 4 trackers), battery block (up to 4 batteries), DC auxiliary block (up to 4 signed DC inputs), each with a **Total** row as soon as it contains several rows.
 - **Flexible AC zones**: AC IN 2 above AC IN 1 on the left (generator on AC in 2, then PV inverter, grid and generator on AC in 1); AC OUT 2 (optional) above AC OUT 1 (protected) on the right; house / auxiliary 1 / auxiliary 2 / PV inverter slots per zone.
 - **Parallel topology (`//`)**: the grid directly feeds the non-protected loads (house / auxiliary 1 / auxiliary 2 block under the Victron), the MultiPlus is a branch on AC IN 1 and feeds the protected AC OUT 1.
+- **Built-in visual editor**: the Lovelace card editor provides a graphical UI (collapsible sections, entity pickers, switches, lists) for every option — raw YAML stays available through **Show code editor**.
 - **Fits a dashboard column**: the SVG canvas is 760 units wide and scales to the card width.
 
 ## Table of contents
 
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Visual editor](#visual-editor)
 - [Master layout](#master-layout)
 - [Options](#options)
   - [Top-level keys](#top-level-keys)
@@ -97,6 +99,20 @@ inverter:
 Only declared entities are drawn: remove `battery` to hide the battery block, remove `mppt` to hide the MPPT block, remove `grid` for an off-grid installation, etc.
 
 A fully commented example is available in [`config.example.yaml`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/config.example.yaml).
+
+## Visual editor
+
+The card ships its own Lovelace configuration element (`getConfigElement` / `getStubConfig`), so **Edit card** in a dashboard opens a graphical editor instead of raw YAML:
+
+- **Général** — title, header, phase modes (`system`, `victron`, `acout1`), topology (`serie` / `parallele`) and `kw_threshold` (presets 1 / 100 / 1000 / 10000 W or custom value).
+- **Réseau & AC IN** — grid, generator (AC IN 1 or dedicated AC IN 2) and PV inverter on AC IN 1.
+- **Maison & AC OUT 1** — house (protected AC OUT 1 or non-protected `bus: ac_in`), auxiliary 1 / 2 (name, bus), PV inverter on AC OUT 1 and the `out1` load list.
+- **AC OUT 2 (optionnel)** — PV inverter on AC OUT 2 and the `out2` load list.
+- **Énergie DC** — MPPT, battery and DC auxiliary blocks: optional `total` entity, up to 4 rows each (name, entity, SOC for batteries, `invert`, `reverse`), add / remove rows.
+- **MultiPlus (onduleur)** — displayed values (1 entity or 3 phases), total, nominal kVA, `phases` override and the optional DC / AC out / AC in measurements.
+- **Avancé** — legacy `ev` key.
+
+Each optional block has an on/off switch: switching it off removes its key from the configuration. Power fields accept either one entity or three phase entities + optional total, with `invert` / `phases` options. Empty sections start collapsed, unknown keys are preserved, and every change updates the card preview live (the YAML editor remains available through **Show code editor** in the dialog). Options not exposed by the editor (CSS colour variables, `invert` / `reverse` on a DC block `total`) can still be edited in YAML.
 
 ## Master layout
 
@@ -874,7 +890,7 @@ See [Quick start](#quick-start) and the [first screenshot](https://raw.githubuse
 ## Limitations
 
 - One inverter only (no multiple paralleled MultiPlus/Quattro units).
-- No visual editor: configuration is YAML only (`getConfigElement` is not implemented).
+- The visual editor covers all common options; CSS colour variables and advanced `total` options (`invert` / `reverse` on `mppt.total` / `battery.total` / `aux_dc.total`) stay YAML-only.
 - Instantaneous power only: no kWh counters, history or cost.
 - The card does not compute or balance power: it displays the sensors you declare. The only derived values are the phase split of a single sensor on a three-phase zone, a missing `total` (sum of phases) and the sum of rows (`inverter.values`, multiple batteries).
 - Fixed master slots: the layout is designed for up to 4 MPPT trackers, 4 batteries, 4 DC auxiliary inputs, 1 source per AC IN slot and 2 auxiliaries per AC zone; extra `out1` / `out2` items overflow below the master.
@@ -893,6 +909,7 @@ python3 -m http.server 8000
 Then open:
 
 - <http://localhost:8000/tests/integration-test.html> — Home Assistant integration test page: a fake `hass` object feeds `flow-card` and the assertions check the rendered Shadow DOM / SVG (fixed master layout, masking without shifting, slot order AC OUT 2 above AC OUT 1 and AC IN 2 above AC IN 1, DC auxiliary, multiple batteries, legacy `ev` / `out1` / `out2`, parallel link, unavailable entity, `hass` updates…).
+- <http://localhost:8000/tests/integration-test.html#editor> — visual editor tests (also available through the **Éditeur visuel** button): section rendering and auto-collapse, block on/off switches, single / three-phase sensor specs, inverter, DC lists (4 max), unknown keys preservation, `config-changed` events and config echo.
 - <http://localhost:8000/docs/gallery.html> — the gallery: every example of this README rendered live by the real card. Add `?shot=<example-id>` to display a single card at 780 px for screenshots (the PNG files in `docs/readme/` are generated this way).
 
 ## Files
@@ -911,7 +928,7 @@ haiku-power-flow-card/
 │   │   └── layout-master-parallele.txt # parallel master diagram
 │   └── readme/            # screenshots and animated demo used in the READMEs
 └── tests/
-    └── integration-test.html  # Home Assistant integration test page
+    └── integration-test.html  # Home Assistant integration test page (card + visual editor)
 ```
 
 ## Credits

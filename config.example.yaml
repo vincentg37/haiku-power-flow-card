@@ -21,6 +21,8 @@
 # Units W / kW / MW / mW are converted automatically.
 
 type: custom:flow-card
+# Tip: every common option below can also be configured visually in the
+# Lovelace card editor (Edit card → sections Général, Réseau & AC IN, …).
 
 # --- Header ----------------------------------------------------------------
 title: My installation

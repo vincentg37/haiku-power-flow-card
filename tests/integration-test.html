@@ -366,10 +366,132 @@
         if (i === 0) b.classList.add('active');
       });
 
-      runTests(SCENARIOS[0]);
+      /* ---------- Éditeur visuel ---------- */
+      const editorHost = document.createElement('div');
+      editorHost.style.cssText = 'position:absolute;left:-9999px;top:0;width:640px';
+      document.body.appendChild(editorHost);
+
+      async function runEditorTests() {
+        checks = [];
+        const FlowCard = customElements.get('flow-card');
+        const el = await FlowCard.getConfigElement();
+        check('éditeur : getConfigElement() → <flow-card-editor>', !!el && el.tagName.toLowerCase() === 'flow-card-editor');
+        check('éditeur : getStubConfig() → objet', typeof FlowCard.getStubConfig() === 'object' && FlowCard.getStubConfig() !== null);
+
+        const editor = document.createElement('flow-card-editor');
+        editorHost.replaceChildren(editor);
+        editor.hass = makeHass();
+        const events = [];
+        editor.addEventListener('config-changed', (e) => events.push(e.detail.config));
+        const last = () => events[events.length - 1] || {};
+        const sr = () => editor.shadowRoot;
+        const blockByTitle = (t) => Array.from(sr().querySelectorAll('.block')).find((b) => b.querySelector('.block-title')?.textContent === t);
+        const sectionByTitle = (t) => Array.from(sr().querySelectorAll('.section')).find((s) => s.querySelector('.sec-title').textContent.startsWith(t));
+        const setInput = (inp, val) => { inp.value = val; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); };
+        const clickSeg = (seg, text) => Array.from(seg.querySelectorAll('.seg-btn')).find((b) => b.textContent.includes(text)).click();
+
+        editor.setConfig({ type: 'custom:flow-card' });
+        check('éditeur : 7 sections, Général ouvert, autres repliées',
+          sr().querySelectorAll('.section').length === 7
+          && !sectionByTitle('Général').classList.contains('collapsed')
+          && sectionByTitle('Réseau & AC IN').classList.contains('collapsed')
+          && sectionByTitle('Maison & AC OUT 1').classList.contains('collapsed')
+          && sectionByTitle('Énergie DC').classList.contains('collapsed')
+          && sectionByTitle('MultiPlus').classList.contains('collapsed'));
+
+        sectionByTitle('Réseau & AC IN').querySelector('.sec-head').click();
+        check('éditeur : clic sur l’en-tête déplie la section', !sectionByTitle('Réseau & AC IN').classList.contains('collapsed'));
+
+        let gridBlock = blockByTitle('Réseau');
+        const gridSw = gridBlock.querySelector('.block-head .switch input');
+        gridSw.checked = true; gridSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : activation Réseau (bloc ouvert, sans clé tant que vide)', !!blockByTitle('Réseau').querySelector('.block-body') && last().grid === undefined);
+        setInput(blockByTitle('Réseau').querySelector('.spec input.inp'), 'sensor.grid_power');
+        check('éditeur : entité seule → raccourci chaîne', last().grid === 'sensor.grid_power' && last().type === 'custom:flow-card');
+
+        let invSw = blockByTitle('Réseau').querySelector('.spec-opts .switch input');
+        invSw.checked = true; invSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : invert → objet { entity, invert: true }', last().grid && last().grid.entity === 'sensor.grid_power' && last().grid.invert === true);
+        clickSeg(blockByTitle('Réseau').querySelector('.spec-opts .seg'), 'Unique');
+        check('éditeur : phases false', last().grid.phases === false && last().grid.invert === true);
+
+        clickSeg(blockByTitle('Réseau').querySelector('.spec .seg'), 'Triphasé');
+        check('éditeur : passage en triphasé → entrée unique retirée', last().grid === undefined);
+        let triInputs = Array.from(blockByTitle('Réseau').querySelectorAll('.spec input.inp'));
+        setInput(triInputs[0], 'sensor.grid_l1');
+        setInput(triInputs[1], 'sensor.grid_l2');
+        check('éditeur : tri incomplet → pas de clé', last().grid === undefined);
+        setInput(triInputs[2], 'sensor.grid_l3');
+        check('éditeur : tri complet → values + options conservées', last().grid && last().grid.values && last().grid.values.join() === 'sensor.grid_l1,sensor.grid_l2,sensor.grid_l3' && last().grid.phases === false && last().grid.invert === true);
+        setInput(blockByTitle('Réseau').querySelectorAll('.spec input.inp')[3], 'sensor.grid_total');
+        check('éditeur : total triphasé', last().grid.total === 'sensor.grid_total');
+
+        editor.setConfig({
+          type: 'custom:flow-card', title: 'Test', unknown_key: { keep: 1 },
+          mppt: { total: 'sensor.mppt_total', items: ['sensor.mppt_t1', { name: 'Ouest', entity: 'sensor.mppt_t2', invert: true }] },
+          battery: { items: [{ name: 'B1', entity: 'sensor.battery_power', soc: 'sensor.battery_soc', reverse: true }] },
+          inverter: { values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], nominal: 5, phases: true, dc: { voltage: 'sensor.inv_dc_v' } },
+        });
+        check('éditeur : sections ouvertes selon le contenu',
+          !sectionByTitle('Énergie DC').classList.contains('collapsed')
+          && !sectionByTitle('MultiPlus').classList.contains('collapsed')
+          && sectionByTitle('Maison & AC OUT 1').classList.contains('collapsed'));
+
+        blockByTitle('MPPT').querySelector('.add-btn').click();
+        check('éditeur : ajout d’un tracker vide (sans entité)', blockByTitle('MPPT').querySelectorAll('.item').length === 3 && last().mppt === undefined);
+        setInput(blockByTitle('MPPT').querySelectorAll('.item')[2].querySelector('input.inp[placeholder="sensor.…"]'), 'sensor.mppt_t3');
+        check('éditeur : tracker 3 + total conservé', last().mppt.items.length === 3 && last().mppt.items[2].entity === 'sensor.mppt_t3' && last().mppt.total === 'sensor.mppt_total');
+        check('éditeur : clés inconnues conservées', last().unknown_key && last().unknown_key.keep === 1);
+        blockByTitle('MPPT').querySelector('.add-btn').click();
+        check('éditeur : 4 trackers max (bouton désactivé)', blockByTitle('MPPT').querySelectorAll('.item').length === 4 && blockByTitle('MPPT').querySelector('.add-btn').disabled === true);
+        blockByTitle('MPPT').querySelector('.item .icon-btn.danger').click();
+        check('éditeur : suppression tracker (ligne vide ignorée)', last().mppt.items.length === 2 && last().mppt.items[0].name === 'Ouest' && last().mppt.items[0].invert === true && last().mppt.items[1].entity === 'sensor.mppt_t3');
+
+        const bat = blockByTitle('Batterie');
+        const batSw = bat.querySelectorAll('.item .sw-row .switch input');
+        batSw[1].checked = false; batSw[1].dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : batterie reverse retiré, soc/name conservés', last().battery.items[0].reverse === undefined && last().battery.items[0].soc === 'sensor.battery_soc' && last().battery.items[0].name === 'B1');
+        const batHeadSw = blockByTitle('Batterie').querySelector('.block-head .switch input');
+        batHeadSw.checked = false; batHeadSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : désactivation batterie → clé retirée', last().battery === undefined);
+
+        const invSec = sectionByTitle('MultiPlus');
+        setInput(invSec.querySelector('input[type=number]'), '7.5');
+        check('éditeur : nominal 7,5 kVA', last().inverter.nominal === 7.5);
+        clickSeg(Array.from(invSec.querySelectorAll('.seg')).find((g) => g.textContent.includes('selon victron')), 'Mono');
+        check('éditeur : inverter.phases → false', last().inverter.phases === false);
+        clickSeg(Array.from(invSec.querySelectorAll('.seg')).find((g) => g.textContent.includes('1 entité')), '1 entité');
+        check('éditeur : onduleur 1 entité → values retirées, mesures conservées', last().inverter.values === undefined && last().inverter.dc.voltage === 'sensor.inv_dc_v' && last().inverter.nominal === 7.5);
+        setInput(sectionByTitle('MultiPlus').querySelector('.spec input.inp'), 'sensor.v_total');
+        check('éditeur : onduleur 1 entité → values [entity]', last().inverter.values && last().inverter.values.length === 1 && last().inverter.values[0] === 'sensor.v_total');
+
+        const before = sr().querySelector('.editor');
+        editor.setConfig(last());
+        check('éditeur : écho setConfig sans reconstruction', sr().querySelector('.editor') === before);
+        editor.setConfig({ type: 'custom:flow-card', title: 'Autre' });
+        check('éditeur : changement externe → reconstruction', sr().querySelector('.editor') !== before && sr().querySelector('input.inp').value === 'Autre');
+
+        flush();
+      }
+
+      const editorBtn = document.createElement('button');
+      editorBtn.type = 'button';
+      editorBtn.textContent = 'Éditeur visuel';
+      editorBtn.addEventListener('click', () => {
+        document.querySelectorAll('#presets button').forEach((o) => o.classList.toggle('active', o === editorBtn));
+        runEditorTests();
+      });
+      presets.appendChild(editorBtn);
+
+      if (location.hash === '#editor') {
+        document.querySelectorAll('#presets button').forEach((o) => o.classList.toggle('active', o === editorBtn));
+        runEditorTests();
+      } else {
+        runTests(SCENARIOS[0]);
+      }
 
       // API de test exposée pour un runner externe
-      window.__flowcardTest = { SCENARIOS, runTests, makeHass };
+      window.__flowcardTest = { SCENARIOS, runTests, runEditorTests, makeHass };
     </script>
   </body>
 </html>

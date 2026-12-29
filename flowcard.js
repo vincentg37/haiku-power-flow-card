@@ -1030,6 +1030,14 @@ class FlowCard extends HTMLElement {
     return { columns: 12, min_columns: 6 };
   }
 
+  static async getConfigElement() {
+    return document.createElement('flow-card-editor');
+  }
+
+  static getStubConfig() {
+    return {};
+  }
+
   connectedCallback() {
     if (this._config && !this._built) this._build();
     this._syncTheme(true);
@@ -1118,8 +1126,1300 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
+/* ------------------------------------------------------------------ */
+/* Éditeur visuel (configuration de la carte dans Lovelace)            */
+/* ------------------------------------------------------------------ */
+
+const UI_ICONS = {
+  sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  grid: '<path d="M8 21l4-16 4 16"/><path d="M9 8h6M8 12h8M7 16h10M6 20h12"/>',
+  generator: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M13 8l-4 5h3l-2 4 5-6h-3l1-3z"/>',
+  house: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/>',
+  load: '<path d="M9 2v6M15 2v6"/><path d="M6 8h12v3a6 6 0 01-12 0V8z"/><path d="M12 14v8"/>',
+  pv: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  mppt: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="12" r="3"/><path d="M15 9l3 3-3 3"/>',
+  battery: '<rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 10v4M6 11h5"/>',
+  auxdc: '<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
+  inverter: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M7 12h3l2-4 2 8 2-4h1"/>',
+  chevron: '<path d="M6 9l6 6 6-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/>',
+};
+
+const EDITOR_STYLES = `
+  :host {
+    display: block;
+    --fc-text: var(--primary-text-color, #1f2937);
+    --fc-muted: var(--secondary-text-color, #6b7280);
+    --fc-accent: var(--primary-color, #03a9f4);
+    --fc-on-accent: var(--text-primary-color, #fff);
+    --fc-border: var(--divider-color, rgba(127, 127, 127, 0.35));
+    --fc-card: var(--card-background-color, #ffffff);
+    --fc-error: var(--error-color, #db4437);
+    color: var(--fc-text);
+    font-family: var(--paper-font-body1_-_font-family, var(--ha-font-family-body, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif));
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  .ui-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .editor { display: flex; flex-direction: column; gap: 12px; padding: 2px 0 8px; }
+
+  .section { border: 1px solid var(--fc-border); border-radius: 14px; overflow: hidden; background: color-mix(in srgb, var(--fc-text) 2%, transparent); }
+  .sec-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .sec-head:hover { background: color-mix(in srgb, var(--fc-text) 4%, transparent); }
+  .sec-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--fc-accent); background: color-mix(in srgb, var(--fc-accent) 14%, transparent); }
+  .sec-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .sec-title { font-weight: 600; font-size: 14px; }
+  .sec-sub { font-size: 12px; color: var(--fc-muted); margin-top: 1px; }
+  .chev { color: var(--fc-muted); transition: transform .15s ease; }
+  .section.collapsed .chev { transform: rotate(-90deg); }
+  .sec-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid color-mix(in srgb, var(--fc-border) 70%, transparent); }
+
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .lbl { font-size: 12px; font-weight: 600; color: var(--fc-muted); letter-spacing: .2px; }
+  .hint { font-size: 11.5px; color: var(--fc-muted); line-height: 1.35; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; align-items: start; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; align-items: start; }
+
+  .inp { width: 100%; height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--fc-border); background: var(--fc-card); color: var(--fc-text); font: inherit; outline: none; }
+  .inp::placeholder { color: var(--fc-muted); opacity: .75; }
+  .inp:focus { border-color: var(--fc-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--fc-accent) 22%, transparent); }
+  .inp[type=number] { appearance: textfield; -moz-appearance: textfield; }
+  .inp[type=number]::-webkit-outer-spin-button, .inp[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--fc-text) 7%, transparent); align-self: flex-start; max-width: 100%; }
+  .seg-btn { border: 0; background: transparent; color: var(--fc-muted); font: inherit; font-size: 12.5px; font-weight: 500; padding: 6px 11px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+  .seg-btn:hover { color: var(--fc-text); }
+  .seg-btn.active { background: var(--fc-accent); color: var(--fc-on-accent); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .15); }
+
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; flex: none; position: relative; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+  .switch .track { width: 36px; height: 20px; border-radius: 10px; background: color-mix(in srgb, var(--fc-text) 22%, transparent); position: relative; transition: background .15s; flex: none; }
+  .switch .knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+  .switch input:checked + .track { background: var(--fc-accent); }
+  .switch input:checked + .track .knob { transform: translateX(16px); }
+  .switch input:focus-visible + .track { box-shadow: 0 0 0 2px color-mix(in srgb, var(--fc-accent) 35%, transparent); }
+  .sw-label { font-size: 13px; color: var(--fc-text); }
+
+  .block { border: 1px solid var(--fc-border); border-radius: 12px; padding: 10px 12px; }
+  .block-head { display: flex; align-items: flex-start; gap: 10px; }
+  .block-head > .ui-ico { color: var(--fc-muted); margin-top: 1px; }
+  .block-titles { flex: 1; min-width: 0; }
+  .block-title { font-size: 13.5px; font-weight: 600; }
+  .block-hint { font-size: 11.5px; color: var(--fc-muted); margin-top: 1px; }
+  .block-head .switch { margin-left: auto; }
+  .block-body { margin-top: 10px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--fc-border) 80%, transparent); display: flex; flex-direction: column; gap: 10px; }
+  .block-body > .field > .lbl { margin-bottom: -1px; }
+
+  .spec { display: flex; flex-direction: column; gap: 8px; }
+  .spec-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .mini-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .mini-lbl { font-size: 12px; color: var(--fc-muted); }
+
+  .item { border: 1px solid color-mix(in srgb, var(--fc-border) 85%, transparent); border-radius: 11px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; background: color-mix(in srgb, var(--fc-text) 2%, transparent); }
+  .item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .item-title { font-size: 11.5px; font-weight: 700; color: var(--fc-muted); text-transform: uppercase; letter-spacing: .5px; }
+  .sw-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .icon-btn { width: 30px; height: 30px; border-radius: 8px; border: 0; background: transparent; color: var(--fc-muted); display: grid; place-items: center; cursor: pointer; padding: 0; flex: none; }
+  .icon-btn:hover { background: color-mix(in srgb, var(--fc-text) 8%, transparent); color: var(--fc-text); }
+  .icon-btn.danger:hover { color: var(--fc-error); background: color-mix(in srgb, var(--fc-error) 12%, transparent); }
+  .add-btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--fc-accent) 60%, var(--fc-border)); background: transparent; color: var(--fc-accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .add-btn:hover { background: color-mix(in srgb, var(--fc-accent) 9%, transparent); }
+  .add-btn:disabled { opacity: .45; cursor: default; }
+  .add-btn:disabled:hover { background: transparent; }
+  .note { font-size: 12px; color: var(--fc-muted); background: color-mix(in srgb, var(--fc-text) 4%, transparent); border-radius: 9px; padding: 8px 10px; }
+
+  .details { border: 1px solid var(--fc-border); border-radius: 11px; }
+  .details > summary { cursor: pointer; padding: 9px 12px; font-size: 13px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 8px; }
+  .details > summary::-webkit-details-marker { display: none; }
+  .details > summary::before { content: '▸'; color: var(--fc-muted); font-size: 11px; }
+  .details[open] > summary::before { transform: rotate(90deg); }
+  .details-body { padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+  .group-title { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--fc-muted); margin-top: 2px; }
+
+  .kw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .kw-input { position: relative; width: 120px; }
+  .kw-input .inp { padding-right: 30px; }
+  .suffix { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--fc-muted); pointer-events: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { border: 1px solid var(--fc-border); background: transparent; color: var(--fc-muted); font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+  .chip:hover { color: var(--fc-text); }
+  .chip.active { border-color: var(--fc-accent); color: var(--fc-accent); background: color-mix(in srgb, var(--fc-accent) 10%, transparent); font-weight: 600; }
+
+  ha-entity-picker { display: block; width: 100%; }
+`;
+
+let uiUid = 0;
+
+function uiEl(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = v;
+      else if (k === 'html') node.innerHTML = v;
+      else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (v === true) node.setAttribute(k, '');
+      else node.setAttribute(k, v);
+    }
+  }
+  if (children !== undefined && children !== null) {
+    for (const c of Array.isArray(children) ? children : [children]) {
+      if (c === undefined || c === null || c === false) continue;
+      node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    }
+  }
+  return node;
+}
+
+function uiIcon(name, size = 18) {
+  return uiEl('span', {
+    class: 'ui-ico',
+    html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICONS[name] || ''}</svg>`,
+  });
+}
+
+function uiClone(obj) {
+  return JSON.parse(JSON.stringify(obj === undefined || obj === null ? {} : obj));
+}
+
+function uiStable(value) {
+  if (Array.isArray(value)) return '[' + value.map((v) => uiStable(v)).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().filter((k) => value[k] !== undefined).map((k) => JSON.stringify(k) + ':' + uiStable(value[k])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function uiCfgGet(obj, path) {
+  let o = obj;
+  for (const k of path) {
+    if (o === null || o === undefined) return undefined;
+    o = o[k];
+  }
+  return o;
+}
+
+function uiCfgSet(obj, path, value) {
+  let o = obj;
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const k = path[i];
+    if (!o[k] || typeof o[k] !== 'object') o[k] = typeof path[i + 1] === 'number' ? [] : {};
+    o = o[k];
+  }
+  o[path[path.length - 1]] = value;
+}
+
+function uiCfgDelete(obj, path) {
+  let o = obj;
+  for (let i = 0; i < path.length - 1; i += 1) {
+    o = o ? o[path[i]] : null;
+    if (!o || typeof o !== 'object') return;
+  }
+  if (o && typeof o === 'object') delete o[path[path.length - 1]];
+}
+
+function uiSegmented(options, value, onChange) {
+  const wrap = uiEl('div', { class: 'seg', role: 'group' });
+  const btns = [];
+  for (const opt of options) {
+    const btn = uiEl('button', { type: 'button', class: 'seg-btn' + (opt.value === value ? ' active' : ''), text: opt.label });
+    if (opt.title) btn.title = opt.title;
+    btn.addEventListener('click', () => {
+      if (btn.classList.contains('active')) return;
+      for (const b of btns) b.classList.remove('active');
+      btn.classList.add('active');
+      onChange(opt.value);
+    });
+    btns.push(btn);
+    wrap.appendChild(btn);
+  }
+  return wrap;
+}
+
+function uiSwitch(checked, label, onChange) {
+  const input = uiEl('input', { type: 'checkbox' });
+  input.checked = !!checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  const el = uiEl('label', { class: 'switch' }, [
+    input,
+    uiEl('span', { class: 'track' }, [uiEl('span', { class: 'knob' })]),
+    label ? uiEl('span', { class: 'sw-label', text: label }) : null,
+  ]);
+  return { el, input };
+}
+
+function uiTextInput(value, opts = {}) {
+  const input = uiEl('input', {
+    class: 'inp',
+    type: opts.numeric ? 'number' : 'text',
+    placeholder: opts.placeholder || '',
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  if (opts.numeric) {
+    input.setAttribute('inputmode', 'decimal');
+    if (opts.min !== undefined) input.min = opts.min;
+    if (opts.step !== undefined) input.step = opts.step;
+  }
+  input.value = value === undefined || value === null ? '' : String(value);
+  if (opts.onValue) {
+    input.addEventListener('input', () => opts.onValue(input.value, false));
+    input.addEventListener('change', () => opts.onValue(input.value, true));
+  }
+  return input;
+}
+
+function uiField(label, control, hint) {
+  return uiEl('div', { class: 'field' }, [
+    label ? uiEl('span', { class: 'lbl', text: label }) : null,
+    control,
+    hint ? uiEl('span', { class: 'hint', text: hint }) : null,
+  ]);
+}
+
+function uiEntityPicker(editor, opts) {
+  const value = opts.value || '';
+  if (customElements.get('ha-entity-picker')) {
+    const picker = document.createElement('ha-entity-picker');
+    picker.hass = editor._hass;
+    picker.value = value;
+    if (opts.label) picker.label = opts.label;
+    if (opts.helper) picker.helper = opts.helper;
+    picker.includeDomains = opts.domains || ['sensor', 'input_number', 'number'];
+    picker.allowCustomEntity = true;
+    picker.addEventListener('value-changed', (e) => {
+      e.stopPropagation();
+      opts.onValue(e.detail.value || '', true);
+    });
+    return picker;
+  }
+  // Repli hors Home Assistant (page de test) : champ texte + datalist.
+  const holder = uiEl('div', { class: 'field' });
+  if (opts.label) holder.appendChild(uiEl('span', { class: 'lbl', text: opts.label }));
+  const listId = 'fc-ent-list-' + (++uiUid);
+  const input = uiEl('input', {
+    class: 'inp', type: 'text', placeholder: opts.placeholder || 'sensor.…',
+    autocomplete: 'off', spellcheck: 'false', list: listId,
+  });
+  input.value = value;
+  const list = uiEl('datalist', { id: listId });
+  input.addEventListener('focus', () => {
+    if (list.childElementCount || !editor._hass || !editor._hass.states) return;
+    const ids = Object.keys(editor._hass.states).filter((id) => /^(sensor|input_number|number)\./.test(id)).sort();
+    for (const id of ids) list.appendChild(uiEl('option', { value: id }));
+  });
+  input.addEventListener('input', () => opts.onValue(input.value.trim(), false));
+  input.addEventListener('change', () => opts.onValue(input.value.trim(), true));
+  holder.appendChild(input);
+  holder.appendChild(list);
+  return holder;
+}
+
+/* ---- Capteurs de puissance (entité unique ou triphasé) ---- */
+
+function uiHasSpecContent(spec) {
+  if (!spec) return false;
+  if (typeof spec === 'string') return spec.trim() !== '';
+  if (typeof spec !== 'object') return false;
+  if (Array.isArray(spec.values)) return spec.values.some((v) => !!v);
+  return !!spec.entity;
+}
+
+function uiSpecState(spec) {
+  const st = { kind: 'single', entity: '', values: ['', '', ''], total: '', invert: false, phases: 'auto' };
+  if (typeof spec === 'string') {
+    st.entity = spec;
+    return st;
+  }
+  if (spec && typeof spec === 'object') {
+    if (Array.isArray(spec.values)) {
+      st.kind = 'tri';
+      st.values = [spec.values[0] || '', spec.values[1] || '', spec.values[2] || ''];
+    } else {
+      st.entity = spec.entity || '';
+    }
+    if (typeof spec.total === 'string') st.total = spec.total;
+    else if (spec.total && typeof spec.total === 'object') st.total = spec.total.entity || '';
+    st.invert = !!spec.invert;
+    st.phases = spec.phases === true ? 'true' : spec.phases === false ? 'false' : 'auto';
+  }
+  return st;
+}
+
+function uiSpecEditor(editor, opts) {
+  const state = uiSpecState(opts.spec);
+  const root = uiEl('div', { class: 'spec' });
+  const notify = (immediate) => { if (opts.onChange) opts.onChange(immediate); };
+
+  const modeSeg = uiSegmented([
+    { value: 'single', label: 'Entité unique' },
+    { value: 'tri', label: 'Triphasé L1 · L2 · L3' },
+  ], state.kind, (v) => {
+    state.kind = v;
+    state.entity = '';
+    state.values = ['', '', ''];
+    state.total = '';
+    renderFields();
+    notify(true);
+  });
+  const entityHolder = uiEl('div', { class: 'grid3' });
+  const triHolder = uiEl('div', { class: 'grid3' });
+  const totalField = uiEl('div', { class: 'grid2' });
+
+  function renderFields() {
+    entityHolder.replaceChildren();
+    triHolder.replaceChildren();
+    totalField.replaceChildren();
+    entityHolder.hidden = state.kind !== 'single';
+    triHolder.hidden = state.kind !== 'tri';
+    totalField.hidden = state.kind !== 'tri';
+    if (state.kind === 'single') {
+      entityHolder.appendChild(uiEntityPicker(editor, {
+        value: state.entity,
+        label: opts.entityLabel || 'Entité',
+        onValue: (v, immediate) => { state.entity = v; notify(immediate); },
+      }));
+    } else {
+      ['L1', 'L2', 'L3'].forEach((ph, i) => {
+        triHolder.appendChild(uiEntityPicker(editor, {
+          value: state.values[i],
+          label: ph,
+          onValue: (v, immediate) => { state.values[i] = v; notify(immediate); },
+        }));
+      });
+      totalField.appendChild(uiEntityPicker(editor, {
+        value: state.total,
+        label: 'Total (optionnel)',
+        onValue: (v, immediate) => { state.total = v; notify(immediate); },
+      }));
+    }
+  }
+  renderFields();
+
+  const optsRow = uiEl('div', { class: 'spec-opts' });
+  if (opts.invert !== false) {
+    const sw = uiSwitch(state.invert, 'Inverser le signe', (v) => { state.invert = v; notify(true); });
+    sw.el.title = 'invert : inverse le signe du capteur (valeur affichée et flux)';
+    optsRow.appendChild(sw.el);
+  }
+  if (opts.phases !== false) {
+    const phaseSeg = uiSegmented([
+      { value: 'auto', label: 'Auto', title: 'Affichage par défaut selon la zone (mono / tri)' },
+      { value: 'true', label: 'Par phase', title: 'phases: true — forcer L1 / L2 / L3 (un capteur unique est réparti également)' },
+      { value: 'false', label: 'Unique', title: 'phases: false — forcer une valeur unique (total)' },
+    ], state.phases, (v) => { state.phases = v; notify(true); });
+    optsRow.appendChild(uiEl('div', { class: 'mini-field' }, [
+      uiEl('span', { class: 'mini-lbl', text: 'Phases' }),
+      phaseSeg,
+    ]));
+  }
+  root.append(modeSeg, entityHolder, triHolder, totalField, optsRow);
+  return {
+    el: root,
+    read: () => ({ ...state, values: state.values.slice() }),
+  };
+}
+
+function uiWritePowerSpec(config, path, model, extras) {
+  const existing = uiCfgGet(config, path);
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {};
+  const out = { ...base };
+  delete out.entity; delete out.values; delete out.total; delete out.invert; delete out.phases;
+  for (const [k, v] of Object.entries(extras || {})) {
+    if (v === undefined || v === null || v === '') delete out[k];
+    else out[k] = v;
+  }
+  const single = model.kind !== 'tri';
+  const hasContent = single ? !!model.entity : model.values.every((v) => !!v);
+  if (!hasContent) {
+    uiCfgDelete(config, path);
+    return;
+  }
+  if (single) {
+    out.entity = model.entity;
+    if (model.invert) out.invert = true;
+    if (model.phases !== 'auto') out.phases = model.phases === 'true';
+    const keys = Object.keys(out);
+    if (keys.length === 1 && keys[0] === 'entity') uiCfgSet(config, path, model.entity);
+    else uiCfgSet(config, path, out);
+  } else {
+    out.values = model.values.slice();
+    if (model.total) out.total = model.total;
+    if (model.invert) out.invert = true;
+    if (model.phases !== 'auto') out.phases = model.phases === 'true';
+    uiCfgSet(config, path, out);
+  }
+}
+
+/* ---- Blocs / sections ---- */
+
+function uiOptionalBlock(editor, o) {
+  const sw = uiSwitch(o.open, '', (v) => editor._toggleBlock(o.key, o.path, v));
+  const head = uiEl('div', { class: 'block-head' }, [
+    o.icon ? uiIcon(o.icon, 18) : null,
+    uiEl('div', { class: 'block-titles' }, [
+      uiEl('div', { class: 'block-title', text: o.title }),
+      o.hint ? uiEl('div', { class: 'block-hint', text: o.hint }) : null,
+    ]),
+    sw.el,
+  ]);
+  const root = uiEl('div', { class: 'block' }, [head]);
+  if (o.open) {
+    const body = uiEl('div', { class: 'block-body' });
+    if (typeof o.body === 'function') o.body(body);
+    else if (o.body) body.appendChild(o.body);
+    root.appendChild(body);
+  }
+  return root;
+}
+
+function uiBuildPowerBlock(editor, o) {
+  const path = o.path;
+  const raw = uiCfgGet(editor._config, path);
+  const open = uiHasSpecContent(raw) || editor._open.has(o.key);
+  const rawObj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const extraState = {};
+  for (const ex of o.extras || []) {
+    const v = rawObj[ex.key];
+    extraState[ex.key] = v !== undefined && v !== null && v !== '' ? v : (ex.default !== undefined ? ex.default : '');
+  }
+  let specEd = null;
+  const commit = (immediate) => {
+    if (!specEd) return;
+    const extras = {};
+    for (const ex of o.extras || []) {
+      let v = extraState[ex.key];
+      if (typeof v === 'string') v = v.trim();
+      if (!v) continue;
+      if (ex.type === 'seg' && v === ex.default) continue;
+      extras[ex.key] = v;
+    }
+    editor._applySpec(path, specEd.read(), extras, immediate);
+  };
+  return uiOptionalBlock(editor, {
+    key: o.key, path, title: o.title, hint: o.hint, icon: o.icon, open,
+    body: (host) => {
+      for (const ex of o.extras || []) {
+        if (ex.type === 'text') {
+          host.appendChild(uiField(ex.label, uiTextInput(extraState[ex.key], {
+            placeholder: ex.placeholder || '',
+            onValue: (v, immediate) => { extraState[ex.key] = v; commit(immediate); },
+          }), ex.hint));
+        } else if (ex.type === 'seg') {
+          host.appendChild(uiField(ex.label, uiSegmented(ex.options, extraState[ex.key], (v) => {
+            extraState[ex.key] = v;
+            commit(true);
+          }), ex.hint));
+        }
+      }
+      specEd = uiSpecEditor(editor, {
+        spec: raw, invert: o.invert, phases: o.phases,
+        onChange: (immediate) => commit(immediate),
+      });
+      host.appendChild(specEd.el);
+    },
+  });
+}
+
+function uiBuildPowerList(editor, o) {
+  const key = o.path[0];
+  const raw = uiCfgGet(editor._config, o.path);
+  const rows = (Array.isArray(raw) ? raw : []).map((item) => {
+    const obj = typeof item === 'string' ? { entity: item } : (item && typeof item === 'object' ? item : {});
+    return {
+      spec: item,
+      name: obj.name || '',
+      extra: typeof item === 'object' && item ? { ...item } : {},
+    };
+  });
+
+  const commit = (immediate) => {
+    const items = [];
+    for (const row of rows) {
+      if (!row.specEd) continue;
+      const st = row.specEd.read();
+      const name = (row.name || '').trim();
+      const content = st.kind === 'tri' ? st.values.every((v) => !!v) : !!st.entity;
+      if (!content) continue;
+      const out = { ...(row.extra || {}) };
+      delete out.name; delete out.entity; delete out.values; delete out.total; delete out.invert; delete out.phases;
+      if (name) out.name = name;
+      if (st.kind === 'tri') {
+        out.values = st.values.slice();
+        if (st.total) out.total = st.total;
+        if (st.invert) out.invert = true;
+        if (st.phases !== 'auto') out.phases = st.phases === 'true';
+        items.push(out);
+      } else {
+        out.entity = st.entity;
+        if (st.invert) out.invert = true;
+        if (st.phases !== 'auto') out.phases = st.phases === 'true';
+        const keys = Object.keys(out);
+        if (keys.length === 1 && keys[0] === 'entity') items.push(out.entity);
+        else items.push(out);
+      }
+    }
+    const cfg = editor._config;
+    if (items.length) cfg[key] = items;
+    else delete cfg[key];
+    if (immediate) editor._emit(); else editor._queueEmit();
+  };
+
+  const listHost = uiEl('div', { class: 'list' });
+  const addBtn = uiEl('button', { type: 'button', class: 'add-btn' }, [uiIcon('plus', 16), o.addLabel || 'Ajouter']);
+  addBtn.addEventListener('click', () => {
+    rows.push({ spec: null, name: '', extra: {}, specEd: null });
+    renderRows();
+  });
+
+  function buildRow(row, i) {
+    const title = `${o.itemLabel || 'Élément'} ${i + 1}`;
+    const del = uiEl('button', { type: 'button', class: 'icon-btn danger', title: 'Supprimer', 'aria-label': `Supprimer ${title}` }, [uiIcon('trash', 16)]);
+    del.addEventListener('click', () => {
+      rows.splice(i, 1);
+      renderRows();
+      commit(true);
+    });
+    const nameInput = uiTextInput(row.name, {
+      placeholder: `${o.itemLabel || 'Élément'} ${i + 1}`,
+      onValue: (v, immediate) => { row.name = v; commit(immediate); },
+    });
+    const specEd = uiSpecEditor(editor, {
+      spec: row.spec,
+      onChange: (immediate) => commit(immediate),
+    });
+    row.specEd = specEd;
+    return uiEl('div', { class: 'item' }, [
+      uiEl('div', { class: 'item-head' }, [uiEl('span', { class: 'item-title', text: title }), del]),
+      uiField('Nom affiché', nameInput),
+      specEd.el,
+    ]);
+  }
+
+  function renderRows() {
+    listHost.replaceChildren();
+    rows.forEach((row, i) => listHost.appendChild(buildRow(row, i)));
+  }
+  renderRows();
+
+  return uiEl('div', { class: 'block' }, [
+    uiEl('div', { class: 'block-head' }, [
+      uiIcon('load', 18),
+      uiEl('div', { class: 'block-titles' }, [
+        uiEl('div', { class: 'block-title', text: o.title }),
+        o.hint ? uiEl('div', { class: 'block-hint', text: o.hint }) : null,
+      ]),
+    ]),
+    uiEl('div', { class: 'block-body' }, [listHost, addBtn]),
+  ]);
+}
+
+/* ---- Blocs DC : MPPT, batteries, auxiliaire DC ---- */
+
+function uiDcPresent(config, key) {
+  const raw = config[key];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  return (Array.isArray(raw.items) && raw.items.length > 0) || !!raw.total;
+}
+
+function uiDcBlockRaw(config, key) {
+  const raw = config[key];
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+function uiDcTotalEntity(raw) {
+  const t = raw.total;
+  if (!t) return '';
+  if (typeof t === 'string') return t;
+  return typeof t === 'object' && t.entity ? t.entity : '';
+}
+
+function uiBuildDcBlock(editor, o) {
+  const key = o.key;
+  const cfgRaw = editor._config[key];
+  const raw = uiDcBlockRaw(editor._config, key);
+  const open = !!cfgRaw || editor._open.has(key);
+  const rows = (Array.isArray(raw.items) ? raw.items : []).slice(0, o.max).map((it) => {
+    const obj = typeof it === 'string' ? { entity: it } : (it && typeof it === 'object' ? it : {});
+    return {
+      extra: typeof it === 'object' && it ? { ...it } : {},
+      name: obj.name || '',
+      entity: obj.entity || '',
+      soc: obj.soc || '',
+      invert: !!obj.invert,
+      reverse: !!obj.reverse,
+    };
+  });
+  let totalEntity = uiDcTotalEntity(raw);
+
+  const commit = (immediate) => {
+    const items = [];
+    for (const row of rows) {
+      const entity = (row.entity || '').trim();
+      if (!entity) continue;
+      const out = { ...(row.extra || {}) };
+      delete out.name; delete out.entity; delete out.soc; delete out.invert; delete out.reverse;
+      const name = (row.name || '').trim();
+      if (name) out.name = name;
+      out.entity = entity;
+      if (o.hasSoc && (row.soc || '').trim()) out.soc = row.soc.trim();
+      if (row.invert) out.invert = true;
+      if (o.hasReverse && row.reverse) out.reverse = true;
+      items.push(out);
+    }
+    const cfg = editor._config;
+    const curRaw = uiDcBlockRaw(cfg, key);
+    const out = { ...curRaw };
+    delete out.items; delete out.total;
+    const te = (totalEntity || '').trim();
+    if (te) {
+      if (curRaw.total && typeof curRaw.total === 'object') out.total = { ...curRaw.total, entity: te };
+      else out.total = te;
+    }
+    if (items.length) out.items = items;
+    if (Object.keys(out).length) cfg[key] = out; else delete cfg[key];
+    if (immediate) editor._emit(); else editor._queueEmit();
+  };
+
+  const listHost = uiEl('div', { class: 'list' });
+  const addBtn = uiEl('button', { type: 'button', class: 'add-btn' }, [uiIcon('plus', 16), o.addLabel]);
+  addBtn.addEventListener('click', () => {
+    if (rows.length >= o.max) return;
+    rows.push({ extra: {}, name: '', entity: '', soc: '', invert: false, reverse: false });
+    renderRows();
+  });
+
+  function buildRow(row, i) {
+    const title = `${o.rowLabel} ${i + 1}`;
+    const del = uiEl('button', { type: 'button', class: 'icon-btn danger', title: 'Supprimer', 'aria-label': `Supprimer ${title}` }, [uiIcon('trash', 16)]);
+    del.addEventListener('click', () => {
+      rows.splice(i, 1);
+      renderRows();
+      commit(true);
+    });
+    const nameInput = uiTextInput(row.name, {
+      placeholder: `${o.namePrefix}${i + 1}`,
+      onValue: (v, immediate) => { row.name = v; commit(immediate); },
+    });
+    const grid = uiEl('div', { class: 'grid2' }, [
+      uiField('Nom affiché', nameInput),
+      uiEntityPicker(editor, {
+        value: row.entity,
+        label: 'Entité',
+        onValue: (v, immediate) => { row.entity = v; commit(immediate); },
+      }),
+    ]);
+    const parts = [uiEl('div', { class: 'item-head' }, [uiEl('span', { class: 'item-title', text: title }), del]), grid];
+    if (o.hasSoc) {
+      parts.push(uiEntityPicker(editor, {
+        value: row.soc,
+        label: 'SOC (optionnel)',
+        onValue: (v, immediate) => { row.soc = v; commit(immediate); },
+      }));
+    }
+    const swRow = uiEl('div', { class: 'sw-row' });
+    const swInv = uiSwitch(row.invert, 'Inverser le signe (invert)', (v) => { row.invert = v; commit(true); });
+    swRow.appendChild(swInv.el);
+    if (o.hasReverse) {
+      const swRev = uiSwitch(row.reverse, 'Inverser le flux seul (reverse)', (v) => { row.reverse = v; commit(true); });
+      swRow.appendChild(swRev.el);
+    }
+    parts.push(swRow);
+    return uiEl('div', { class: 'item' }, parts);
+  }
+
+  function renderRows() {
+    listHost.replaceChildren();
+    rows.forEach((row, i) => listHost.appendChild(buildRow(row, i)));
+    addBtn.disabled = rows.length >= o.max;
+    addBtn.title = addBtn.disabled ? `Maximum ${o.max} atteint` : '';
+  }
+  renderRows();
+
+  return uiOptionalBlock(editor, {
+    key, path: [key], title: o.title, hint: o.hint, icon: o.icon, open,
+    body: (host) => {
+      host.appendChild(listHost);
+      host.appendChild(addBtn);
+      const totalPicker = uiEntityPicker(editor, {
+        value: totalEntity,
+        label: 'Total (optionnel)',
+        onValue: (v, immediate) => { totalEntity = v; commit(immediate); },
+      });
+      host.appendChild(uiField(null, totalPicker, 'Total optionnel : surcharge la somme des lignes (ligne Total et bilan DC) si défini.'));
+    },
+  });
+}
+
+/* ---- Sections ---- */
+
+function uiSection(editor, o) {
+  let collapsed = editor._sectionState.has(o.id) ? editor._sectionState.get(o.id) : !!o.defaultCollapsed;
+  const body = uiEl('div', { class: 'sec-body' }, o.children);
+  body.hidden = collapsed;
+  const chev = uiIcon('chevron', 18);
+  chev.classList.add('chev');
+  const head = uiEl('button', {
+    type: 'button', class: 'sec-head',
+    'aria-expanded': collapsed ? 'false' : 'true',
+  }, [
+    uiEl('span', { class: 'sec-ico' }, [uiIcon(o.icon || 'sliders', 18)]),
+    uiEl('span', { class: 'sec-titles' }, [
+      uiEl('span', { class: 'sec-title', text: o.title }),
+      o.subtitle ? uiEl('span', { class: 'sec-sub', text: o.subtitle }) : null,
+    ]),
+    chev,
+  ]);
+  const root = uiEl('section', { class: 'section' + (collapsed ? ' collapsed' : '') }, [head, body]);
+  head.addEventListener('click', () => {
+    collapsed = !collapsed;
+    editor._sectionState.set(o.id, collapsed);
+    body.hidden = collapsed;
+    root.classList.toggle('collapsed', collapsed);
+    head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  });
+  return root;
+}
+
+function uiBuildGeneral(editor) {
+  const c = editor._config;
+  const body = [];
+
+  const titleInput = uiTextInput(c.title !== undefined ? c.title : '', {
+    placeholder: 'Flux énergie',
+    onValue: (v, immediate) => {
+      if (v.trim() !== '') editor._config.title = v;
+      else delete editor._config.title;
+      if (immediate) editor._emit(); else editor._queueEmit();
+    },
+  });
+  const headerSw = uiSwitch(c.show_header === true, 'Afficher le titre au-dessus du schéma', (v) => {
+    if (v) editor._config.show_header = true;
+    else delete editor._config.show_header;
+    editor._emit();
+  });
+  body.push(uiEl('div', { class: 'grid2' }, [
+    uiField('Titre de la carte', titleInput, 'Affiché seulement si l’en-tête est activé.'),
+    uiField('En-tête (show_header)', headerSw.el),
+  ]));
+
+  const phaseField = (label, key, hint) => uiField(label, uiSegmented([
+    { value: 'mono', label: 'Mono' },
+    { value: 'tri', label: 'Tri' },
+  ], c[key] === 'tri' ? 'tri' : 'mono', (v) => {
+    if (v === 'mono') delete editor._config[key];
+    else editor._config[key] = v;
+    editor._emit();
+  }), hint);
+  body.push(phaseField('Système AC (system)', 'system', 'Zones AC IN, AC OUT 2 et onduleur PV AC IN : mono ou triphasé.'));
+  body.push(phaseField('Bloc MultiPlus (victron)', 'victron', 'Lignes du bloc onduleur : P (mono) ou L1 / L2 / L3 (tri).'));
+  body.push(phaseField('Côté AC OUT 1 (acout1)', 'acout1', 'Maison protégée, auxiliaires et charges sur AC OUT 1.'));
+
+  body.push(uiField('Topologie (topo)', uiSegmented([
+    { value: 'serie', label: 'Série' },
+    { value: 'parallele', label: 'Parallèle (//)' },
+  ], c.topo === 'parallele' ? 'parallele' : 'serie', (v) => {
+    if (v === 'serie') delete editor._config.topo;
+    else editor._config.topo = v;
+    editor._emit();
+  }), 'Parallèle : le réseau alimente directement les charges non protégées sous le Victron ; AC OUT 1 devient protégé.'));
+
+  const kwVal = Number.isFinite(Number(c.kw_threshold)) && Number(c.kw_threshold) > 0 ? Number(c.kw_threshold) : 1000;
+  const chips = uiEl('div', { class: 'chips' });
+  const chipBtns = [];
+  const markChip = (v) => {
+    for (const [val, btn] of chipBtns) btn.classList.toggle('active', val === Number(v));
+  };
+  const applyKw = (v, immediate) => {
+    if (v === '' || v === null) {
+      delete editor._config.kw_threshold;
+    } else {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) return;
+      if (n === 1000) delete editor._config.kw_threshold;
+      else editor._config.kw_threshold = n;
+    }
+    if (immediate) editor._emit(); else editor._queueEmit();
+  };
+  const kwInput = uiTextInput(kwVal, {
+    numeric: true, min: 1, step: 1,
+    onValue: (v, immediate) => { markChip(v); applyKw(v, immediate); },
+  });
+  for (const p of [1, 100, 1000, 10000]) {
+    const btn = uiEl('button', { type: 'button', class: 'chip' + (p === kwVal ? ' active' : ''), text: String(p) });
+    btn.title = `Seuil ${p} W`;
+    btn.addEventListener('click', () => {
+      kwInput.value = String(p);
+      markChip(p);
+      applyKw(p, true);
+    });
+    chipBtns.push([p, btn]);
+    chips.appendChild(btn);
+  }
+  body.push(uiField('Seuil d’affichage kW (kw_threshold, en W)', uiEl('div', { class: 'kw-row' }, [
+    uiEl('div', { class: 'kw-input' }, [kwInput, uiEl('span', { class: 'suffix', text: 'W' })]),
+    chips,
+  ]), 'Les puissances sous ce seuil s’affichent en W, au-dessus en kW. 1000 W par défaut.'));
+
+  return uiSection(editor, {
+    id: 'general', title: 'Général', icon: 'sliders',
+    subtitle: 'Titre, phases, topologie et seuil d’affichage',
+    children: body,
+  });
+}
+
+function uiBuildSources(editor) {
+  const body = [];
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'grid', path: ['grid'], title: 'Réseau', icon: 'grid',
+    hint: 'Compteur réseau sur AC IN 1 · + import, − export',
+    spec: editor._config.grid,
+  }));
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'generator', path: ['generator'], title: 'Groupe électrogène', icon: 'generator',
+    hint: 'Groupe · + production',
+    spec: editor._config.generator,
+    extras: [{
+      key: 'input', type: 'seg', label: 'Entrée (input)',
+      options: [
+        { value: 'ac_in1', label: 'AC IN 1 (avec réseau)' },
+        { value: 'ac_in2', label: 'AC IN 2 (dédié)' },
+      ],
+      default: 'ac_in1',
+    }],
+  }));
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'micro_in1', path: ['micro_in1'], title: 'Onduleur PV (AC IN 1)', icon: 'pv',
+    hint: 'Onduleur PV AC sur AC IN 1 · + production',
+    spec: editor._config.micro_in1,
+  }));
+  const hasContent = uiHasSpecContent(editor._config.grid) || uiHasSpecContent(editor._config.generator) || uiHasSpecContent(editor._config.micro_in1);
+  return uiSection(editor, {
+    id: 'sources', title: 'Réseau & AC IN', icon: 'grid',
+    subtitle: 'Réseau, groupe électrogène et onduleur PV sur AC IN 1 / AC IN 2',
+    defaultCollapsed: !hasContent,
+    children: body,
+  });
+}
+
+function uiBuildLoads(editor) {
+  const body = [];
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'house', path: ['house'], title: 'Maison', icon: 'house',
+    hint: 'Sans bus : Maison protégée (AC OUT 1) · bus AC IN : Maison non protégée',
+    spec: editor._config.house,
+    extras: [{
+      key: 'bus', type: 'seg', label: 'Raccordement (bus)',
+      options: [
+        { value: 'ac_out1', label: 'AC OUT 1 (protégée)' },
+        { value: 'ac_in', label: 'AC IN (non protégée)' },
+      ],
+      default: 'ac_out1',
+    }],
+  }));
+  const auxExtras = (placeholder) => [
+    { key: 'name', type: 'text', label: 'Nom affiché (name)', placeholder },
+    {
+      key: 'bus', type: 'seg', label: 'Raccordement (bus)',
+      options: [
+        { value: 'ac_out1', label: 'AC OUT 1' },
+        { value: 'ac_out2', label: 'AC OUT 2' },
+        { value: 'ac_in', label: 'AC IN' },
+      ],
+      default: 'ac_out1',
+    },
+  ];
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'aux1', path: ['aux1'], title: 'Auxiliaire 1', icon: 'load',
+    hint: 'Charge auxiliaire · consommation', spec: editor._config.aux1, extras: auxExtras('Auxiliaire 1'),
+  }));
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'aux2', path: ['aux2'], title: 'Auxiliaire 2', icon: 'load',
+    hint: 'Charge auxiliaire · consommation', spec: editor._config.aux2, extras: auxExtras('Auxiliaire 2'),
+  }));
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'micro_out1', path: ['micro_out1'], title: 'Onduleur PV (AC OUT 1)', icon: 'pv',
+    hint: 'Onduleur PV AC sur AC OUT 1 · + production', spec: editor._config.micro_out1,
+  }));
+  body.push(uiBuildPowerList(editor, {
+    path: ['out1'], title: 'Charges supplémentaires (out1)',
+    hint: 'Remplissent les slots libres d’AC OUT 1, puis débordent en dessous.',
+    itemLabel: 'Charge', addLabel: 'Ajouter une charge',
+  }));
+  const hasContent = uiHasSpecContent(editor._config.house) || uiHasSpecContent(editor._config.aux1)
+    || uiHasSpecContent(editor._config.aux2) || uiHasSpecContent(editor._config.micro_out1)
+    || (Array.isArray(editor._config.out1) && editor._config.out1.length > 0);
+  return uiSection(editor, {
+    id: 'loads', title: 'Maison & AC OUT 1', icon: 'house',
+    subtitle: 'Maison, auxiliaires, onduleur PV et charges sur AC OUT 1',
+    defaultCollapsed: !hasContent,
+    children: body,
+  });
+}
+
+function uiBuildOut2(editor) {
+  const body = [];
+  body.push(uiEl('div', {
+    class: 'note',
+    text: 'Pour placer Auxiliaire 1 ou 2 sur AC OUT 2, choisissez le bus « AC OUT 2 » dans la section « Maison & AC OUT 1 ».',
+  }));
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'micro_out2', path: ['micro_out2'], title: 'Onduleur PV (AC OUT 2)', icon: 'pv',
+    hint: 'Onduleur PV AC sur AC OUT 2 · + production', spec: editor._config.micro_out2,
+  }));
+  body.push(uiBuildPowerList(editor, {
+    path: ['out2'], title: 'Charges AC OUT 2 (out2)',
+    hint: 'Charges sur la sortie AC OUT 2 optionnelle (non protégée).',
+    itemLabel: 'Charge', addLabel: 'Ajouter une charge',
+  }));
+  const hasContent = uiHasSpecContent(editor._config.micro_out2) || (Array.isArray(editor._config.out2) && editor._config.out2.length > 0);
+  return uiSection(editor, {
+    id: 'out2', title: 'AC OUT 2 (optionnel)', icon: 'load',
+    subtitle: 'Sortie AC non protégée optionnelle — charges et onduleur PV',
+    defaultCollapsed: !hasContent,
+    children: body,
+  });
+}
+
+function uiBuildDc(editor) {
+  const body = [];
+  body.push(uiBuildDcBlock(editor, {
+    key: 'mppt', title: 'MPPT', icon: 'mppt',
+    hint: 'Jusqu’à 4 trackers · + production',
+    max: 4, rowLabel: 'Tracker', namePrefix: 'T',
+    hasSoc: false, hasReverse: false, addLabel: 'Ajouter un tracker',
+  }));
+  body.push(uiBuildDcBlock(editor, {
+    key: 'battery', title: 'Batterie', icon: 'battery',
+    hint: 'Jusqu’à 4 batteries · + charge, − décharge (convention Victron)',
+    max: 4, rowLabel: 'Batterie', namePrefix: 'B',
+    hasSoc: true, hasReverse: true, addLabel: 'Ajouter une batterie',
+  }));
+  body.push(uiBuildDcBlock(editor, {
+    key: 'aux_dc', title: 'Auxiliaire DC', icon: 'auxdc',
+    hint: 'Jusqu’à 4 entrées · + prélève sur le bus DC, − injecte dans le bus',
+    max: 4, rowLabel: 'Entrée', namePrefix: 'A',
+    hasSoc: false, hasReverse: true, addLabel: 'Ajouter une entrée',
+  }));
+  const hasContent = uiDcPresent(editor._config, 'mppt') || uiDcPresent(editor._config, 'battery') || uiDcPresent(editor._config, 'aux_dc');
+  return uiSection(editor, {
+    id: 'dc', title: 'Énergie DC (MPPT · Batterie · Auxiliaire DC)', icon: 'mppt',
+    subtitle: 'Trackers, batteries et entrées DC auxiliaires (4 max chacun), total optionnel',
+    defaultCollapsed: !hasContent,
+    children: body,
+  });
+}
+
+function uiBuildInverter(editor) {
+  const inv0 = (editor._config.inverter && typeof editor._config.inverter === 'object' && !Array.isArray(editor._config.inverter))
+    ? editor._config.inverter : {};
+  const state = { mode: 'single', values: ['', '', ''], total: '', nominal: '', phases: 'auto' };
+  const v0 = Array.isArray(inv0.values) ? inv0.values : (inv0.entity ? [inv0.entity] : []);
+  if (v0.length === 3) {
+    state.mode = 'tri';
+    state.values = [v0[0] || '', v0[1] || '', v0[2] || ''];
+  } else {
+    state.values[0] = v0[0] || '';
+  }
+  state.total = inv0.total || '';
+  state.nominal = inv0.nominal !== undefined && inv0.nominal !== null ? inv0.nominal : '';
+  state.phases = inv0.phases === true ? 'tri' : inv0.phases === false ? 'mono' : 'auto';
+
+  function setInv(fn) {
+    const cfg = editor._config;
+    const cur = (cfg.inverter && typeof cfg.inverter === 'object' && !Array.isArray(cfg.inverter)) ? { ...cfg.inverter } : {};
+    fn(cur);
+    delete cur.entity;
+    if (cur.values !== undefined) {
+      const arr = Array.isArray(cur.values) ? cur.values : [];
+      if (!arr.length) delete cur.values;
+    }
+    for (const k of ['dc', 'ac', 'ac_in']) {
+      if (cur[k] && typeof cur[k] === 'object') {
+        const m = {};
+        for (const [mk, mv] of Object.entries(cur[k])) if (mv) m[mk] = mv;
+        if (Object.keys(m).length) cur[k] = m; else delete cur[k];
+      } else if (cur[k] !== undefined) {
+        delete cur[k];
+      }
+    }
+    if (Object.keys(cur).length) cfg.inverter = cur;
+    else delete cfg.inverter;
+  }
+  const emit = (immediate) => {
+    if (immediate) editor._emit(); else editor._queueEmit();
+  };
+  const commitValues = (immediate) => {
+    setInv((cur) => {
+      if (state.mode === 'tri') {
+        if (state.values.every((v) => !!v)) cur.values = state.values.slice();
+        else delete cur.values;
+      } else if (state.values[0]) {
+        cur.values = [state.values[0]];
+      } else {
+        delete cur.values;
+      }
+    });
+    emit(immediate);
+  };
+
+  const body = [];
+  const valueHolder = uiEl('div', { class: 'spec' });
+  const valueSingle = uiEl('div', { class: 'grid2' });
+  const valueTri = uiEl('div', { class: 'grid3' });
+  function renderValues() {
+    valueSingle.replaceChildren();
+    valueTri.replaceChildren();
+    valueSingle.hidden = state.mode !== 'single';
+    valueTri.hidden = state.mode !== 'tri';
+    if (state.mode === 'single') {
+      valueSingle.appendChild(uiEntityPicker(editor, {
+        value: state.values[0],
+        label: 'Entité (puissance affichée)',
+        onValue: (v, immediate) => { state.values[0] = v; commitValues(immediate); },
+      }));
+    } else {
+      ['L1', 'L2', 'L3'].forEach((ph, i) => {
+        valueTri.appendChild(uiEntityPicker(editor, {
+          value: state.values[i],
+          label: ph,
+          onValue: (v, immediate) => { state.values[i] = v; commitValues(immediate); },
+        }));
+      });
+    }
+  }
+  renderValues();
+  valueHolder.append(
+    uiSegmented([
+      { value: 'single', label: '1 entité' },
+      { value: 'tri', label: '3 entités (L1 · L2 · L3)' },
+    ], state.mode, (v) => {
+      state.mode = v;
+      state.values = ['', '', ''];
+      renderValues();
+      commitValues(true);
+    }),
+    valueSingle, valueTri,
+  );
+  body.push(uiField('Valeurs affichées (inverter.values)', valueHolder, 'Une entité (mono, ou répartie si tri) ou trois entités par phase.'));
+
+  const totalPicker = uiEntityPicker(editor, {
+    value: state.total,
+    label: 'Total (optionnel)',
+    onValue: (v, immediate) => {
+      state.total = v;
+      setInv((cur) => { if (v) cur.total = v; else delete cur.total; });
+      emit(immediate);
+    },
+  });
+  const nominalInput = uiTextInput(state.nominal, {
+    numeric: true, min: 0, step: 0.5, placeholder: 'ex. 5',
+    onValue: (v, immediate) => {
+      const n = Number(v);
+      setInv((cur) => {
+        if (v !== '' && Number.isFinite(n) && n > 0) cur.nominal = n;
+        else delete cur.nominal;
+      });
+      emit(immediate);
+    },
+  });
+  body.push(uiEl('div', { class: 'grid2' }, [
+    uiField(null, totalPicker, 'Total optionnel (inverter.total) : par défaut la somme des lignes.'),
+    uiField('Puissance nominale (inverter.nominal, kVA)', nominalInput, 'Affiché « 1×5 kVA » (mono) ou « 3×5 kVA » (tri).'),
+  ]));
+
+  body.push(uiField('Phases du bloc (inverter.phases)', uiSegmented([
+    { value: 'auto', label: 'Auto (selon victron)' },
+    { value: 'mono', label: 'Mono' },
+    { value: 'tri', label: 'Tri' },
+  ], state.phases, (v) => {
+    state.phases = v;
+    setInv((cur) => {
+      if (v === 'tri') cur.phases = true;
+      else if (v === 'mono') cur.phases = false;
+      else delete cur.phases;
+    });
+    emit(true);
+  })));
+
+  const anyMetric = (() => {
+    for (const k of ['dc', 'ac', 'ac_in']) {
+      const m = inv0[k];
+      if (m && typeof m === 'object' && Object.values(m).some((v) => !!v)) return true;
+    }
+    return false;
+  })();
+  const details = uiEl('details', { class: 'details' });
+  if (anyMetric) details.setAttribute('open', '');
+  details.appendChild(uiEl('summary', { text: 'Mesures électriques (DC · AC sortie · AC entrée)' }));
+  const detailsBody = uiEl('div', { class: 'details-body' });
+  const groups = [
+    { key: 'dc', title: 'DC (batterie / bus)', fields: [['voltage', 'Tension (V)'], ['current', 'Courant (A)'], ['power', 'Puissance (W)']] },
+    { key: 'ac', title: 'AC sortie', fields: [['voltage', 'Tension (V)'], ['current', 'Courant (A)'], ['power', 'Puissance (W)'], ['frequency', 'Fréquence (Hz)']] },
+    { key: 'ac_in', title: 'AC entrée', fields: [['voltage', 'Tension (V)'], ['current', 'Courant (A)'], ['power', 'Puissance (W)'], ['frequency', 'Fréquence (Hz)']] },
+  ];
+  for (const grp of groups) {
+    detailsBody.appendChild(uiEl('div', { class: 'group-title', text: grp.title }));
+    const grid = uiEl('div', { class: 'grid2' });
+    const m0 = inv0[grp.key] && typeof inv0[grp.key] === 'object' ? inv0[grp.key] : {};
+    for (const [field, label] of grp.fields) {
+      grid.appendChild(uiEntityPicker(editor, {
+        value: m0[field] || '',
+        label,
+        onValue: (v, immediate) => {
+          setInv((cur) => {
+            const m = cur[grp.key] && typeof cur[grp.key] === 'object' ? { ...cur[grp.key] } : {};
+            if (v) m[field] = v; else delete m[field];
+            cur[grp.key] = m;
+          });
+          emit(immediate);
+        },
+      }));
+    }
+    detailsBody.appendChild(grid);
+  }
+  details.appendChild(detailsBody);
+  body.push(details);
+
+  const hasContent = !!editor._config.inverter && typeof editor._config.inverter === 'object' && Object.keys(editor._config.inverter).length > 0;
+  return uiSection(editor, {
+    id: 'inverter', title: 'MultiPlus (onduleur)', icon: 'inverter',
+    subtitle: 'Valeurs affichées, puissance nominale et mesures DC / AC',
+    defaultCollapsed: !hasContent,
+    children: body,
+  });
+}
+
+function uiBuildAdvanced(editor) {
+  const body = [];
+  body.push(uiEl('div', { class: 'note', text: 'Ancienne clé conservée pour compatibilité : préférez aux1 / aux2.' }));
+  body.push(uiBuildPowerBlock(editor, {
+    key: 'ev', path: ['ev'], title: 'Voiture (ev)', icon: 'house',
+    hint: 'Ancienne charge « Voiture » (AC OUT 1, ou bus AC IN)',
+    spec: editor._config.ev,
+    extras: [{
+      key: 'bus', type: 'seg', label: 'Raccordement (bus)',
+      options: [{ value: 'ac_out1', label: 'AC OUT 1' }, { value: 'ac_in', label: 'AC IN' }],
+      default: 'ac_out1',
+    }],
+  }));
+  return uiSection(editor, {
+    id: 'advanced', title: 'Avancé', icon: 'sliders',
+    subtitle: 'Clé historique ev (compatibilité)',
+    defaultCollapsed: true,
+    children: body,
+  });
+}
+
+class FlowCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._config = null;
+    this._hass = null;
+    this._open = new Set();
+    this._sectionState = new Map();
+    this._lastEmitted = null;
+    this._emitTimer = null;
+    this._built = false;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._syncHass();
+  }
+  get hass() {
+    return this._hass;
+  }
+
+  setConfig(config) {
+    if (!config) return;
+    const raw = uiClone(config);
+    if (this._config && this._lastEmitted !== null && uiStable(raw) === this._lastEmitted) return;
+    this._config = raw;
+    this._lastEmitted = null;
+    this._render();
+  }
+
+  connectedCallback() {
+    if (this._config && !this._built) this._render();
+    this._syncHass();
+  }
+
+  disconnectedCallback() {
+    if (this._emitTimer) {
+      clearTimeout(this._emitTimer);
+      this._emitTimer = null;
+    }
+  }
+
+  _syncHass() {
+    if (!this.shadowRoot) return;
+    for (const picker of this.shadowRoot.querySelectorAll('ha-entity-picker')) picker.hass = this._hass;
+  }
+
+  _queueEmit(delay = 260) {
+    if (this._emitTimer) clearTimeout(this._emitTimer);
+    this._emitTimer = setTimeout(() => {
+      this._emitTimer = null;
+      this._emit();
+    }, delay);
+  }
+
+  _emit() {
+    if (this._emitTimer) {
+      clearTimeout(this._emitTimer);
+      this._emitTimer = null;
+    }
+    if (!this._config) return;
+    const out = uiClone(this._config);
+    if (out.type === undefined) out.type = 'custom:flow-card';
+    this._lastEmitted = uiStable(out);
+    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: out }, bubbles: true, composed: true }));
+  }
+
+  _toggleBlock(key, path, on) {
+    if (on) {
+      this._open.add(key);
+    } else {
+      this._open.delete(key);
+      if (path) uiCfgDelete(this._config, path);
+    }
+    this._render();
+    this._emit();
+  }
+
+  _applySpec(path, model, extras, immediate) {
+    uiWritePowerSpec(this._config, path, model, extras);
+    if (immediate) this._emit(); else this._queueEmit();
+  }
+
+  _render() {
+    if (!this._config) return;
+    const root = uiEl('div', { class: 'editor' });
+    root.appendChild(uiBuildGeneral(this));
+    root.appendChild(uiBuildSources(this));
+    root.appendChild(uiBuildLoads(this));
+    root.appendChild(uiBuildOut2(this));
+    root.appendChild(uiBuildDc(this));
+    root.appendChild(uiBuildInverter(this));
+    root.appendChild(uiBuildAdvanced(this));
+    this.shadowRoot.replaceChildren(uiEl('style', { text: EDITOR_STYLES }), root);
+    this._built = true;
+    this._syncHass();
+  }
+}
+
 if (!customElements.get('flow-card')) {
   customElements.define('flow-card', FlowCard);
+}
+
+if (!customElements.get('flow-card-editor')) {
+  customElements.define('flow-card-editor', FlowCardEditor);
 }
 
 window.customCards = window.customCards || [];
@@ -1127,9 +2427,9 @@ if (!window.customCards.some((card) => card.type === 'flow-card')) {
   window.customCards.push({
     type: 'flow-card',
     name: 'haiku-power-flow-card',
-    description: 'Flux d’énergie Victron : MultiPlus mono/tri, MPPT, phases L1/L2/L3, série/parallèle, onduleurs PV, groupe, AC out 2.',
+    description: 'Flux d’énergie Victron (MultiPlus mono/tri, MPPT, phases, série/parallèle, onduleurs PV, groupe, AC out 2) avec éditeur visuel.',
     preview: false,
   });
 }
 
-export { FlowCard, normalizeConfig, buildScene, renderSvg, readPower, readSpec };
+export { FlowCard, FlowCardEditor, normalizeConfig, buildScene, renderSvg, readPower, readSpec };

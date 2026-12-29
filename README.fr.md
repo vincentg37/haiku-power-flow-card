@@ -8,7 +8,7 @@ Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diag
 
 *Rendu animé (GIF, dernière version) : réseau et maison triphasés, MultiPlus monophasé avec puissance délivrée et mesures DC / AC, onduleur PV sur AC in, maison sur le réseau, charges protégées sur AC out 1, 2 trackers MPPT et batterie. Le sens des particules suit le signe de chaque capteur, la vitesse dépend de la puissance ; l'animation est fluide et n'est pas redémarrée par les mises à jour des capteurs.*
 
-- **Un seul fichier, zéro dépendance, pas de build** : `flowcard.js` est un simple module ES (~43 Ko).
+- **Un seul fichier, zéro dépendance, pas de build** : `flowcard.js` est un simple module ES (~103 Ko).
 - **Diagramme maître à positions fixes** : chaque bloc possible a un slot fixe (conforme au diagramme maître validé) ; les éléments absents sont masqués et la carte est coupée en bas après le dernier élément visible — rien ne bouge quand on ajoute une charge ou une source.
 - **Flux animés fluides** : les particules suivent chaque liaison dans le sens réel de la puissance, leur vitesse dépend de la puissance, et l'animation ne redémarre pas à chaque mise à jour de capteur.
 - **Segments de bus cumulés** : une source alimente le bus, une charge en prélève ; chaque tronçon du bus montre la puissance qui y circule réellement.
@@ -16,12 +16,14 @@ Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diag
 - **Zone DC complète** : bloc MPPT (4 trackers max), bloc Batterie (4 batteries max), bloc Auxiliaire DC (4 entrées DC signées max), chacun avec une ligne **Total** dès qu'il contient plusieurs lignes.
 - **Zones AC flexibles** : AC IN 2 au-dessus d'AC IN 1 à gauche (groupe sur AC in 2, puis l'onduleur PV, le réseau et le groupe sur AC in 1) ; AC OUT 2 (optionnel) au-dessus d'AC OUT 1 (protégé) à droite ; slots Maison / Auxiliaire 1 / Auxiliaire 2 / onduleur PV par zone.
 - **Topologie parallèle (`//`)** : le grid alimente directement les charges non protégées (bloc Maison / Auxiliaire 1 / Auxiliaire 2 sous le Victron), le MultiPlus est une branche sur AC IN 1 et alimente AC OUT 1 protégé.
+- **Éditeur visuel intégré** : l’éditeur de carte Lovelace propose une interface graphique (sections repliables, sélecteurs d’entités, interrupteurs, listes) pour toutes les options — le YAML reste accessible via « Afficher l’éditeur de code ».
 - **Tient dans une colonne du tableau de bord** : le canevas SVG fait 760 unités de large et s'adapte à la largeur de la carte.
 
 ## Sommaire
 
 - [Installation](#installation)
 - [Démarrage rapide](#démarrage-rapide)
+- [Éditeur visuel](#éditeur-visuel)
 - [Diagramme maître](#diagramme-maître)
 - [Options](#options)
   - [Clés de premier niveau](#clés-de-premier-niveau)
@@ -97,6 +99,20 @@ inverter:
 Seules les entités déclarées sont dessinées : retirez `battery` pour masquer le bloc batterie, retirez `mppt` pour masquer le bloc MPPT, retirez `grid` pour une installation hors réseau, etc.
 
 Un exemple complet et commenté est disponible dans [`config.example.yaml`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/config.example.yaml).
+
+## Éditeur visuel
+
+La carte embarque son propre élément de configuration Lovelace (`getConfigElement` / `getStubConfig`) : **Modifier** la carte dans un tableau de bord ouvre une interface graphique au lieu du YAML brut :
+
+- **Général** — titre, en-tête, modes de phases (`system`, `victron`, `acout1`), topologie (`serie` / `parallele`) et `kw_threshold` (préréglages 1 / 100 / 1000 / 10000 W ou valeur personnalisée).
+- **Réseau & AC IN** — réseau, groupe électrogène (AC IN 1 ou AC IN 2 dédié) et onduleur PV sur AC IN 1.
+- **Maison & AC OUT 1** — maison (AC OUT 1 protégée ou `bus: ac_in` non protégée), auxiliaires 1 / 2 (nom, bus), onduleur PV sur AC OUT 1 et liste de charges `out1`.
+- **AC OUT 2 (optionnel)** — onduleur PV sur AC OUT 2 et liste de charges `out2`.
+- **Énergie DC** — blocs MPPT, batterie et auxiliaire DC : entité `total` optionnelle, jusqu'à 4 lignes chacun (nom, entité, SOC pour les batteries, `invert`, `reverse`), ajout / suppression de lignes.
+- **MultiPlus (onduleur)** — valeurs affichées (1 entité ou 3 phases), total, kVA nominal, surcharge `phases` et mesures optionnelles DC / AC sortie / AC entrée.
+- **Avancé** — ancienne clé `ev`.
+
+Chaque bloc optionnel dispose d'un interrupteur : le désactiver retire sa clé de la configuration. Les champs de puissance acceptent une entité unique ou trois entités par phase + total optionnel, avec les options `invert` / `phases`. Les sections sans contenu démarrent repliées, les clés inconnues sont conservées et chaque modification met à jour l'aperçu de la carte en direct (l'éditeur YAML reste accessible via « Afficher l'éditeur de code » dans la boîte de dialogue). Les options non exposées par l'éditeur (variables CSS de couleur, `invert` / `reverse` sur le `total` d'un bloc DC) restent modifiables en YAML.
 
 ## Diagramme maître
 
@@ -849,7 +865,7 @@ Voir le [démarrage rapide](#démarrage-rapide) et la [première capture](https:
 ## Limites
 
 - Un seul onduleur (pas de MultiPlus/Quattro multiples en parallèle).
-- Pas d'éditeur graphique : configuration en YAML uniquement (`getConfigElement` n'est pas implémenté).
+- L'éditeur visuel couvre toutes les options courantes ; les variables CSS de couleur et les options avancées de `total` (`invert` / `reverse` sur `mppt.total` / `battery.total` / `aux_dc.total`) restent en YAML.
 - Puissance instantanée uniquement : pas de compteurs kWh, d'historique ni de coût.
 - La carte ne calcule ni n'équilibre les puissances : elle affiche les capteurs déclarés. Seules valeurs dérivées : la répartition par phase d'un capteur unique sur une zone triphasée, un `total` absent (somme des phases) et la somme des lignes (`inverter.values`, batteries multiples).
 - Slots maîtres fixes : la disposition est prévue pour 4 trackers MPPT, 4 batteries, 4 entrées Auxiliaire DC, 1 source par slot AC IN et 2 Auxiliaires par zone AC ; les éléments `out1` / `out2` en trop débordent sous le maître.
@@ -867,6 +883,7 @@ python3 -m http.server 8000
 Puis ouvrir :
 
 - <http://localhost:8000/tests/integration-test.html> — page de test d'intégration Home Assistant : un objet `hass` factice alimente `flow-card` et les assertions vérifient le Shadow DOM / SVG rendu (layout maître fixe, masquage sans décalage, ordre AC OUT 2 au-dessus d'AC OUT 1 et AC IN 2 au-dessus d'AC IN 1, Auxiliaire DC, batteries multiples, compatibilité `ev` / `out1` / `out2`, liaison //, entité indisponible, mises à jour `hass`…).
+- <http://localhost:8000/tests/integration-test.html#editor> — tests de l'éditeur visuel (aussi accessibles via le bouton **Éditeur visuel**) : rendu et repli automatique des sections, interrupteurs des blocs, capteurs mono / triphasés, onduleur, blocs DC (4 max), conservation des clés inconnues, événements `config-changed` et écho de configuration.
 - <http://localhost:8000/docs/gallery.html> — la galerie : tous les exemples de ce README rendus en direct par la vraie carte. Ajoutez `?shot=<id-exemple>` pour n'afficher qu'une carte à 780 px pour les captures (les PNG de `docs/readme/` sont générés ainsi).
 
 ## Fichiers
@@ -885,7 +902,7 @@ haiku-power-flow-card/
 │   │   └── layout-master-parallele.txt # diagramme maître parallèle
 │   └── readme/            # captures et démo animée utilisées dans les README
 └── tests/
-    └── integration-test.html  # page de test d'intégration Home Assistant
+    └── integration-test.html  # page de test d'intégration Home Assistant (carte + éditeur visuel)
 ```
 
 ## Crédits
