@@ -226,6 +226,33 @@
           }
         }
         check('anti-superposition : aucune ligne ne traverse une boîte', lineCrosses === 0);
+        // croisements flux/flux (hors jonctions en T partagées : intersection strictement intérieure aux deux segments)
+        const segs = [];
+        const flows = Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'));
+        flows.forEach((d, fi) => {
+          const parts = d.split(/(?=[MLQ])/).filter(Boolean);
+          let cx = null, cy = null;
+          for (const part of parts) {
+            if (part[0] === 'M' || part[0] === 'L') {
+              const [x, y] = part.slice(1).split(',').map(Number);
+              if (cx !== null && (cx === x || cy === y)) segs.push({ fi, x1: cx, y1: cy, x2: x, y2: y });
+              cx = x; cy = y;
+            } else {
+              const nums = part.slice(1).split(/[ ,]/).filter(Boolean).map(Number);
+              cx = nums[nums.length - 2]; cy = nums[nums.length - 1];
+            }
+          }
+        });
+        let flowCrosses = 0;
+        for (let a = 0; a < segs.length; a++) for (let b = a + 1; b < segs.length; b++) {
+          const A = segs[a], B = segs[b];
+          if (A.fi === B.fi) continue;
+          const Ah = Math.abs(A.y1 - A.y2) < 0.5, Bh = Math.abs(B.y1 - B.y2) < 0.5;
+          if (Ah === Bh) continue;
+          const H = Ah ? A : B, V = Ah ? B : A;
+          if (H.y1 > Math.min(V.y1, V.y2) + 0.5 && H.y1 < Math.max(V.y1, V.y2) - 0.5 && V.x1 > Math.min(H.x1, H.x2) + 0.5 && V.x1 < Math.max(H.x1, H.x2) - 0.5) flowCrosses++;
+        }
+        check('anti-superposition : aucun croisement entre flux', flowCrosses === 0);
       }
       function flush() {
         resultsEl.innerHTML = checks.map((c) =>

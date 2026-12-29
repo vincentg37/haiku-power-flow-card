@@ -615,7 +615,7 @@ function renderSvg(scene) {
   const PORT_LOW = 338;  // AC in 1 (gauche) / AC out 1 (droite)
   const LEFT_X = 6, RIGHT_X = 606, BOX_W = 142;
   const UNDER_X = INV.cx - BOX_W / 2; // zone sous le Victron centrée sur son axe
-  const BUS_IN = 190, BUS_OUT = 562, BUS_OUT2 = 520;
+  const BUS_IN = 190, BUS_OUT = 520, BUS_OUT2 = 562;
   const H_TRI = 132, H_MONO = 70;
   const STEP_Y = 120;
   const INV_CY = INV.y + INV.h / 2;   // centre vertical du MultiPlus (ancre)
@@ -876,8 +876,9 @@ function renderSvg(scene) {
     const nodes = [{ pos: PORT_LOW, inj: -out1Net, id: 'portOut1' }, ...assigned.out1.map((it) => entityNode(it, RIGHT_X))];
     drawBusSegments('y', BUS_OUT, nodes, COLORS.house, 14, false);
     assigned.out1.forEach((it) => link(it, RIGHT_X, BUS_OUT));
-    p.push(`<text class="bus-label" x="482" y="312" style="font-size:${parallel ? 8 : 10}px;letter-spacing:${parallel ? 0 : 0.2}px">AC OUT 1 · ${parallel ? 'réseau protégé' : 'protégé'}</text>`);
-    p.push(`<text class="net-label" x="484" y="325">${out1Net <= 0 ? '→' : '←'} ${fp(Math.abs(out1Net))}</text>`);
+    p.push(`<text class="bus-label" x="482" y="298" style="font-size:10px">AC OUT 1</text>`);
+    p.push(`<text class="badge-label" x="482" y="310" style="font-size:8.5px">${parallel ? 'réseau protégé' : 'protégé'}</text>`);
+    p.push(`<text class="net-label" x="484" y="323">${out1Net <= 0 ? '→' : '←'} ${fp(Math.abs(out1Net))}</text>`);
   }
 
   // ---- AC OUT 2 (optionnel, au-dessus) : port haut, bus propre (séparé d'AC OUT 1) ----
@@ -889,9 +890,9 @@ function renderSvg(scene) {
     const nodes = [{ pos: PORT_UP, inj: -out2Net, id: 'portOut2' }, ...assigned.out2.map((it) => entityNode(it, RIGHT_X))];
     drawBusSegments('y', BUS_OUT2, nodes, COLORS.house, 14, false);
     assigned.out2.forEach((it) => link(it, RIGHT_X, BUS_OUT2));
-    p.push(`<text class="bus-label" x="482" y="220" style="font-size:10px">AC out 2</text>`);
-    p.push(`<text class="badge-label warn" x="552" y="220" style="font-size:8.5px">optionnel</text>`);
-    p.push(`<text class="net-label" x="482" y="232">${out2Net <= 0 ? '→' : '←'} ${fp(Math.abs(out2Net))}</text>`);
+    p.push(`<text class="bus-label" x="482" y="207" style="font-size:10px">AC out 2</text>`);
+    p.push(`<text class="badge-label warn" x="484" y="218" style="font-size:8.5px">optionnel</text>`);
+    p.push(`<text class="net-label" x="482" y="230">${out2Net <= 0 ? '→' : '←'} ${fp(Math.abs(out2Net))}</text>`);
   }
 
   // ---- Zone sous le Victron : Maison / Auxiliaires sur AC in ----

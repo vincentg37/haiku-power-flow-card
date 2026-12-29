@@ -4,7 +4,7 @@
 
 A lightweight, dependency-free Home Assistant Lovelace card that renders an **animated energy flow diagram** for Victron MultiPlus / Quattro installations: sources, DC bus, inverter, AC in / AC out buses and loads.
 
-![haiku-power-flow-card — animated energy flow demo](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.gif?v=2)
+![haiku-power-flow-card — animated energy flow demo](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.gif?v=3)
 
 *Animated rendering (GIF, latest version): all blocks and options enabled — three-phase system and Victron (L1/L2/L3 + Total) with DC / AC measurements, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, out1/out2 loads, 4 MPPT trackers, 2 batteries and 4 DC auxiliary inputs. Particle direction follows the sign of each sensor, speed scales with power; the animation is smooth and is not restarted by sensor updates. See [Full example — all options](#full-example--all-options) for the YAML configuration.*
 
@@ -95,7 +95,7 @@ inverter:
   nominal: 3
 ```
 
-![Minimal mono configuration](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-minimal.png)
+![Minimal mono configuration](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-minimal.png?v=3)
 
 Only declared entities are drawn: remove `battery` to hide the battery block, remove `mppt` to hide the MPPT block, remove `grid` for an off-grid installation, etc.
 
@@ -144,11 +144,11 @@ See the [full example — all options](#full-example--all-options) for every blo
 
 This reference card enables every block and option at once: three-phase system and Victron, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, Essentials on AC OUT 1, Pool on AC OUT 2, the `out1` / `out2` load lists, 4 MPPT trackers, 2 batteries, 4 DC auxiliary inputs and the MultiPlus with its DC / AC measurements. It is also live in the [examples gallery](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html#all-options).
 
-![All options — dark theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.png?v=2)
+![All options — dark theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.png?v=3)
 
 *All options enabled (dark theme).*
 
-![All options — light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options-light.png?v=2)
+![All options — light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options-light.png?v=3)
 
 *The same card in light theme.*
 
@@ -541,7 +541,7 @@ Text, card background, node background and borders follow the Home Assistant the
 
 **Light / dark theme**: the card detects the Home Assistant theme (background luminance of the card) and automatically switches to a darker, higher-contrast palette in light mode (darker flow colors, near-white boxes with stronger borders, stronger base lines). Explicit CSS overrides (`card_mod`) still take precedence.
 
-![Light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-victron-mono-light.png)
+![Light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-victron-mono-light.png?v=3)
 
 **UI labels**: the card's built-in labels are currently in French (custom `name` values are displayed as provided). The table below maps them to English:
 
@@ -603,7 +603,7 @@ inverter:
   nominal: 5
 ```
 
-![PV inverter on AC in, house on the grid](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-micro-ac-in.png)
+![PV inverter on AC in, house on the grid](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-micro-ac-in.png?v=3)
 
 *PV inverter 2.2 kW → bus, house 900 W straight tap under the Victron, export 1.1 kW to the grid, 200 W surplus into the Victron, battery charging 1.4 kW.*
 
@@ -616,7 +616,7 @@ Same configuration as example 1. At night the PV inverter is at 0 W; the battery
 # battery −1400 W (discharge), grid +500 W (import), micro_in1 0 W, mppt 0 W
 ```
 
-![Evening battery discharge](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-soir-batterie.png)
+![Evening battery discharge](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-soir-batterie.png?v=3)
 
 ### 3. Three-phase grid with a single-phase Victron
 
@@ -668,7 +668,7 @@ inverter:
   nominal: 5
 ```
 
-![Three-phase grid, mono Victron, house on the grid](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-victron-mono.png)
+![Three-phase grid, mono Victron, house on the grid](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-victron-mono.png?v=3)
 
 ### 4. Full three-phase system with AC out 2 optional and DC auxiliary
 
@@ -731,7 +731,7 @@ inverter:
   nominal: 3
 ```
 
-![Full three-phase system with AC out 2 and DC auxiliary](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-complet.png?v=2)
+![Full three-phase system with AC out 2 and DC auxiliary](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-complet.png?v=3)
 
 ### 5. Parallel topology (`topo: parallele`)
 
@@ -779,7 +779,7 @@ inverter:
   nominal: 3
 ```
 
-![Parallel topology with non-protected direct-grid block](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/parallele.png)
+![Parallel topology with non-protected direct-grid block](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/parallele.png?v=3)
 
 ### 6. Generator on dedicated AC in 2 (off-grid)
 
@@ -811,7 +811,7 @@ inverter:
   nominal: 5
 ```
 
-![Generator on AC in 2](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/generateur-ac-in-2.png)
+![Generator on AC in 2](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/generateur-ac-in-2.png?v=3)
 
 ### 7. Generator in parallel with the grid (AC in 1)
 
@@ -842,7 +842,7 @@ inverter:
   nominal: 5
 ```
 
-![Generator parallel with the grid on AC in 1](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/generateur-ac-in-1.png)
+![Generator parallel with the grid on AC in 1](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/generateur-ac-in-1.png?v=3)
 
 ### 8. No battery, 3 MPPT trackers, off-grid
 
@@ -868,7 +868,7 @@ inverter:
   nominal: 5
 ```
 
-![Off-grid without battery, 3 MPPT trackers](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/sans-batterie.png)
+![Off-grid without battery, 3 MPPT trackers](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/sans-batterie.png?v=3)
 
 ### 9. AC out 2 optional with loads and PV inverter
 
@@ -910,7 +910,7 @@ inverter:
   nominal: 5
 ```
 
-![AC out 2 with loads and PV inverter](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-out2.png?v=2)
+![AC out 2 with loads and PV inverter](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-out2.png?v=3)
 
 ### 10. Maximum DC blocks: 4 MPPT, 4 DC auxiliary inputs, 2 batteries
 
@@ -959,11 +959,11 @@ inverter:
   nominal: 5
 ```
 
-![4 MPPT, 4 DC auxiliary inputs, 2 batteries](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-aux-dc.png)
+![4 MPPT, 4 DC auxiliary inputs, 2 batteries](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-aux-dc.png?v=3)
 
 ### 11. Minimal mono configuration
 
-See [Quick start](#quick-start) and the [first screenshot](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-minimal.png) at the top of this README.
+See [Quick start](#quick-start) and the [first screenshot](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/mono-minimal.png?v=3) at the top of this README.
 
 ## How the flows are drawn
 
