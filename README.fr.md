@@ -9,7 +9,7 @@ Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diag
 *Rendu animé (GIF, dernière version) : réseau et maison triphasés, MultiPlus monophasé avec puissance délivrée et mesures DC / AC, onduleur PV sur AC in, maison sur le réseau, charges protégées sur AC out 1, 2 trackers MPPT et batterie. Le sens des particules suit le signe de chaque capteur, la vitesse dépend de la puissance ; l'animation est fluide et n'est pas redémarrée par les mises à jour des capteurs.*
 
 - **Un seul fichier, zéro dépendance, pas de build** : `flowcard.js` est un simple module ES (~103 Ko).
-- **Diagramme maître à positions fixes** : chaque bloc possible a un slot fixe (conforme au diagramme maître validé) ; les éléments absents sont masqués et la carte est coupée en bas après le dernier élément visible — rien ne bouge quand on ajoute une charge ou une source.
+- **Disposition adaptative** : le MultiPlus est le pivot central ; les blocs DC du haut sont centrés sur son axe, sources et charges sont réparties autour, et la carte est coupée en bas après le dernier élément visible — pas de blanc inutile ni de chevauchement.
 - **Flux animés fluides** : les particules suivent chaque liaison dans le sens réel de la puissance, leur vitesse dépend de la puissance, et l'animation ne redémarre pas à chaque mise à jour de capteur.
 - **Segments de bus cumulés** : une source alimente le bus, une charge en prélève ; chaque tronçon du bus montre la puissance qui y circule réellement.
 - **Bloc Victron MultiPlus** : mono ou triphasé (`P` ou `L1/L2/L3` + `Total`), kVA nominal, topologie série / parallèle, source affichée, mesures DC / AC optionnelles (tension, courant, puissance, fréquence).
@@ -25,6 +25,7 @@ Carte Lovelace Home Assistant légère et sans dépendance qui affiche un **diag
 - [Démarrage rapide](#démarrage-rapide)
 - [Éditeur visuel](#éditeur-visuel)
 - [Diagramme maître](#diagramme-maître)
+- [Exemple complet — toutes les options](#exemple-complet--toutes-les-options)
 - [Options](#options)
   - [Clés de premier niveau](#clés-de-premier-niveau)
   - [Spécification d'un capteur de puissance](#spécification-dun-capteur-de-puissance)
@@ -124,31 +125,117 @@ Chaque bloc optionnel dispose d'un interrupteur : le désactiver retire sa clé 
 
 ## Diagramme maître
 
-La carte s'appuie sur un diagramme maître à positions fixes (validé dans [`docs/design/layout-master.txt`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/design/layout-master.txt) pour le série et [`docs/design/layout-master-parallele.txt`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/design/layout-master-parallele.txt) pour le parallèle) : chaque élément a un slot fixe sur le canevas de 760 unités, et seuls les éléments configurés/disponibles sont affichés :
+La carte utilise un canevas fixe de **760 unités de large** avec le MultiPlus comme pivot central : blocs DC en haut, sources AC IN à gauche, charges AC OUT à droite et charges non protégées sous le Victron. Le placement s'adapte aux options pour garder un schéma compact et équilibré, sans chevauchement :
 
-```text
-  zone DC (haut)     MPPT (4 trackers max) · Batterie (4 max) · Auxiliaire DC (4 max)
-  colonne gauche     AC IN 2 (Groupe sur AC in 2) au-dessus d'AC IN 1 (onduleur PV, Réseau, Groupe)
-  centre             MultiPlus (hauteur fixe, ports à y fixes)
-  colonne droite     AC OUT 2 (optionnel : Auxiliaire 1, Auxiliaire 2, onduleur PV) au-dessus d'AC OUT 1
-                     (protégé : Maison protégée, Auxiliaire 1, Auxiliaire 2, onduleur PV)
-  sous le Victron    Maison / Auxiliaire 1 / Auxiliaire 2 sur AC in (piquage droit depuis AC IN 1)
+- **Rangée DC du haut** — seuls les blocs configurés sont dessinés et ils sont centrés sur l'axe du MultiPlus : un bloc centré, deux côte à côte centrés, trois répartis régulièrement.
+- **AC IN 1 (gauche)** — les sources sont centrées sur l'axe du MultiPlus (bornées sous le bus DC et sous AC IN 2 si un générateur est présent) et empilées sans trou.
+- **AC OUT 1 (droite)** — les charges protégées s'empilent sous AC OUT 2 s'il est présent, sinon elles restent près du port du MultiPlus.
+- **AC OUT 2 (droite, optionnel)** — bus propre, distinct d'AC OUT 1 ; ses charges restent au-dessus d'AC OUT 1.
+- **Sous le Victron** — les charges non protégées sur `bus: ac_in` s'empilent serrées juste sous le MultiPlus.
+- **Coupe en bas** — la hauteur du canevas = bas du dernier élément visible + marge.
+- **Série vs parallèle** — mêmes zones. En parallèle (`topo: parallele`), les charges sous le Victron sont le **bloc non protégé directement sur le grid** et AC OUT 1 est libellé *réseau protégé*.
+- **Débordement** — les listes historiques `out1` / `out2` et les entités au-delà des slots sont ajoutées sous la colonne de droite (ou sous le Victron pour les charges AC in).
+
+Hauteur des boîtes : 132 unités pour une boîte triphasée (`L1/L2/L3 + Total`), 70 unités pour une boîte monophasée ; le bloc MultiPlus fait 224 unités de haut avec les ports hauts (AC IN 2 / AC OUT 2) à y = 240 et les ports bas (AC IN 1 / AC OUT 1) à y = 338.
+
+Voir l'[exemple complet — toutes les options](#exemple-complet--toutes-les-options) pour tous les blocs à la fois.
+
+## Exemple complet — toutes les options
+
+Cette carte de référence active tous les blocs et toutes les options à la fois : système et Victron triphasés, générateur sur AC IN 2, onduleurs PV sur AC IN 1 / AC OUT 1 / AC OUT 2, maison sur AC IN, Essentielles sur AC OUT 1, Piscine sur AC OUT 2, listes `out1` / `out2`, 4 trackers MPPT, 2 batteries, 4 entrées Auxiliaire DC et le MultiPlus avec ses mesures DC / AC. Elle est aussi disponible en direct dans la [galerie d'exemples](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html#all-options).
+
+![Toutes les options — thème sombre](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.png)
+
+*Toutes les options activées (thème sombre).*
+
+![Toutes les options — thème clair](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options-light.png)
+
+*La même carte en thème clair.*
+
+```yaml
+type: custom:flow-card
+title: Mon installation
+show_header: true
+system: tri
+victron: tri
+acout1: tri
+topo: serie
+
+generator:
+  entity: sensor.generator_power
+  input: ac_in2
+
+grid:
+  values: [sensor.grid_l1, sensor.grid_l2, sensor.grid_l3]
+  total: sensor.grid_total
+
+micro_in1:
+  values: [sensor.pv_l1, sensor.pv_l2, sensor.pv_l3]
+  total: sensor.pv_total
+
+house:
+  bus: ac_in
+  values: [sensor.house_l1, sensor.house_l2, sensor.house_l3]
+  total: sensor.house_total
+
+aux1:
+  name: Essentials
+  entity: sensor.critical_power
+  bus: ac_out1
+aux2:
+  name: Pool
+  entity: sensor.pool_power
+  bus: ac_out2
+
+out1:
+  - name: Workshop
+    entity: sensor.workshop_power
+out2:
+  - name: AC out 2 load
+    entity: sensor.out2_load_power
+micro_out1: sensor.micro_out1_power
+micro_out2: sensor.micro_out2_power
+
+mppt:
+  total: sensor.mppt_total
+  items:
+    - { name: South, entity: sensor.mppt_t1 }
+    - { name: West, entity: sensor.mppt_t2 }
+    - { name: East, entity: sensor.mppt_t3 }
+    - { name: North, entity: sensor.mppt_t4 }
+
+battery:
+  items:
+    - { name: B1, entity: sensor.battery_1_power, soc: sensor.battery_soc }
+    - { name: B2, entity: sensor.battery_2_power }
+
+aux_dc:
+  items:
+    - { name: Charger, entity: sensor.dc_charger_power }
+    - { name: Alternator, entity: sensor.alternator_power }
+    - { name: DC-DC, entity: sensor.dcdc_power }
+    - { name: Aux. 4, entity: sensor.aux_dc4_power }
+
+inverter:
+  values: [sensor.v_l1, sensor.v_l2, sensor.v_l3]
+  total: sensor.v_total
+  nominal: 5
+  phases: true
+  dc:
+    voltage: sensor.vebus_dc_voltage
+    current: sensor.vebus_dc_current
+    power: sensor.inverter_power
+  ac:
+    voltage: sensor.vebus_ac_out_voltage
+    current: sensor.vebus_ac_out_current
+    power: sensor.vebus_ac_out_power
+    frequency: sensor.vebus_ac_out_frequency
+  ac_in:
+    voltage: sensor.vebus_ac_in_voltage
+    current: sensor.vebus_ac_in_current
+    power: sensor.vebus_ac_in_power
+    frequency: sensor.vebus_ac_in_frequency
 ```
-
-- **Masquage, pas de reflow** : si une entité est absente, son slot reste vide ; la position de tous les autres éléments ne change jamais.
-- **Coupe en bas** : la hauteur du canevas = bas du dernier élément visible + marge ; on ne coupe que le bas, donc aucun slot visible ne bouge.
-- **Série vs parallèle** : même carte de slots. En parallèle (`topo: parallele`), les charges sous le Victron sont le **bloc non protégé directement sur le grid** (Maison / Auxiliaire 1 / Auxiliaire 2) et AC OUT 1 est libellé *réseau protégé*.
-- **Débordement** : les listes historiques `out1` / `out2` et les entités au-delà des slots réservés sont ajoutées sous le maître, dans la colonne droite (ou sous le Victron pour les charges AC in).
-
-| Slot | Position (unités SVG, centre) | Phases de la zone |
-|---|---|---|
-| AC IN 2 · Groupe | gauche, y = 240 | `system` |
-| AC IN 1 · onduleur PV / Réseau / Groupe | gauche, y = 384 / 528 / 672 | `system` |
-| AC OUT 2 · Auxiliaire 1 / Auxiliaire 2 / onduleur PV | droite, y = 100 / 240 / 384 | `system` |
-| AC OUT 1 · Maison protégée / Auxiliaire 1 / Auxiliaire 2 / onduleur PV | droite, y = 528 / 672 / 816 / 960 | `acout1` |
-| Maison / Auxiliaire 1 / Auxiliaire 2 sur AC in | sous le Victron, y = 516 / 660 / 804 | `system` |
-
-Hauteur des boîtes : 132 unités pour une boîte triphasée (`L1/L2/L3 + Total`), 70 unités pour une boîte monophasée ; le bloc MultiPlus fait toujours 224 unités de haut avec les ports hauts (AC IN 2 / AC OUT 2) à y = 240 et les ports bas (AC IN 1 / AC OUT 1) à y = 338.
 
 ## Options
 

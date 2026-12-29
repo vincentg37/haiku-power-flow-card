@@ -73,6 +73,71 @@
       /* ---------- examples ---------- */
       const SCENARIOS = [
         {
+          id: 'all-options',
+          title: '★ All options — full reference',
+          note: 'Every block and option enabled at once: three-phase system and Victron, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, Essentials on AC OUT 1, Pool on AC OUT 2, out1/out2 lists, 4 MPPT trackers, 2 batteries, 4 DC auxiliary inputs, MultiPlus with DC / AC measurements.',
+          config: {
+            title: 'Mon installation', show_header: true,
+            system: 'tri', victron: 'tri', acout1: 'tri', topo: 'serie',
+            generator: { entity: 'sensor.generator_power', input: 'ac_in2' },
+            grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_total' },
+            micro_in1: { values: ['sensor.pv_l1', 'sensor.pv_l2', 'sensor.pv_l3'], total: 'sensor.pv_total' },
+            house: { values: ['sensor.house_l1', 'sensor.house_l2', 'sensor.house_l3'], total: 'sensor.house_total', bus: 'ac_in' },
+            aux1: { name: 'Essentials', entity: 'sensor.critical_power', bus: 'ac_out1' },
+            aux2: { name: 'Pool', entity: 'sensor.pool_power', bus: 'ac_out2' },
+            out1: [{ name: 'Workshop', entity: 'sensor.workshop_power' }],
+            out2: [{ name: 'AC out 2 load', entity: 'sensor.out2_load_power' }],
+            micro_out1: 'sensor.micro_out1_power',
+            micro_out2: 'sensor.micro_out2_power',
+            mppt: {
+              total: 'sensor.mppt_total',
+              items: [
+                { name: 'South', entity: 'sensor.mppt_t1' },
+                { name: 'West', entity: 'sensor.mppt_t2' },
+                { name: 'East', entity: 'sensor.mppt_t3' },
+                { name: 'North', entity: 'sensor.mppt_t4' },
+              ],
+            },
+            battery: {
+              items: [
+                { name: 'B1', entity: 'sensor.battery_1_power', soc: 'sensor.battery_soc' },
+                { name: 'B2', entity: 'sensor.battery_2_power' },
+              ],
+            },
+            aux_dc: {
+              items: [
+                { name: 'Charger', entity: 'sensor.dc_charger_power' },
+                { name: 'Alternator', entity: 'sensor.alternator_power' },
+                { name: 'DC-DC', entity: 'sensor.dcdc_power' },
+                { name: 'Aux. 4', entity: 'sensor.aux_dc4_power' },
+              ],
+            },
+            inverter: {
+              values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], total: 'sensor.v_total', nominal: 5, phases: true,
+              dc: { voltage: 'sensor.vebus_dc_voltage', current: 'sensor.vebus_dc_current', power: 'sensor.inverter_power' },
+              ac: { voltage: 'sensor.vebus_ac_out_voltage', current: 'sensor.vebus_ac_out_current', power: 'sensor.vebus_ac_out_power', frequency: 'sensor.vebus_ac_out_frequency' },
+              ac_in: { voltage: 'sensor.vebus_ac_in_voltage', current: 'sensor.vebus_ac_in_current', power: 'sensor.vebus_ac_in_power', frequency: 'sensor.vebus_ac_in_frequency' },
+            },
+          },
+          states: {
+            'sensor.generator_power': 3000,
+            'sensor.grid_l1': 500, 'sensor.grid_l2': 300, 'sensor.grid_l3': 200, 'sensor.grid_total': 1000,
+            'sensor.pv_l1': 400, 'sensor.pv_l2': 250, 'sensor.pv_l3': 100, 'sensor.pv_total': 750,
+            'sensor.house_l1': 600, 'sensor.house_l2': 300, 'sensor.house_l3': 150, 'sensor.house_total': 1050,
+            'sensor.critical_power': 450, 'sensor.pool_power': 500,
+            'sensor.workshop_power': 800, 'sensor.out2_load_power': 700,
+            'sensor.micro_out1_power': 700, 'sensor.micro_out2_power': 1000,
+            'sensor.mppt_t1': 900, 'sensor.mppt_t2': 800, 'sensor.mppt_t3': 900, 'sensor.mppt_t4': 600, 'sensor.mppt_total': 3200,
+            'sensor.battery_1_power': 900, 'sensor.battery_2_power': 200, 'sensor.battery_soc': 72,
+            'sensor.dc_charger_power': 300, 'sensor.alternator_power': -200, 'sensor.dcdc_power': 150, 'sensor.aux_dc4_power': -50,
+            'sensor.v_l1': 1200, 'sensor.v_l2': 1100, 'sensor.v_l3': 1500, 'sensor.v_total': 3800,
+            'sensor.inverter_power': -1200,
+            'sensor.vebus_dc_voltage': 49.1, 'sensor.vebus_dc_current': -10.8,
+            'sensor.vebus_ac_out_voltage': 228, 'sensor.vebus_ac_out_current': 0.9, 'sensor.vebus_ac_out_power': 200, 'sensor.vebus_ac_out_frequency': 49.95,
+            'sensor.vebus_ac_in_voltage': 228, 'sensor.vebus_ac_in_current': -1.4, 'sensor.vebus_ac_in_power': -300, 'sensor.vebus_ac_in_frequency': 50.02,
+          },
+        },
+        {
           id: 'mono-minimal',
           title: 'Mono · series — grid, protected house, 2 MPPT, battery',
           note: 'Minimal configuration: grid on AC IN 1, protected house on AC OUT 1, two MPPT trackers and the battery. PV 2.7 kW, export 1.2 kW, battery charging 600 W.',

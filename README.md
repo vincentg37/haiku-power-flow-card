@@ -9,7 +9,7 @@ A lightweight, dependency-free Home Assistant Lovelace card that renders an **an
 *Animated rendering (GIF, latest version): three-phase grid and house, single-phase MultiPlus with delivered power and DC / AC measurements, PV inverter on AC in, house on the grid, protected loads on AC out 1, 2 MPPT trackers and battery. Particle direction follows the sign of each sensor, speed scales with power; the animation is smooth and is not restarted by sensor updates.*
 
 - **One file, zero dependency, no build**: `flowcard.js` is a plain ES module (~103 KB).
-- **Fixed master layout**: every possible block has a fixed slot (matching the validated master diagram); missing elements are masked and the card is cropped at the bottom after the last visible element — nothing moves when a load or source is added.
+- **Adaptive layout**: the MultiPlus is the central hub; the top DC blocks are centered on its axis, sources and loads are distributed around it, and the card is cropped at the bottom after the last visible element — no useless blank space and no overlaps.
 - **Smooth animated flows**: particles follow each cable in the real direction of power, speed scales with power, and the animation is not restarted by sensor updates.
 - **Cumulative bus segments**: a source feeds the bus, a load draws from it; each segment of the bus shows the actual power flowing through it.
 - **Victron MultiPlus block**: mono or three-phase (`P` or `L1/L2/L3` + `Total`), nominal kVA, series / parallel topology, source label, optional DC / AC measurements (voltage, current, power, frequency).
@@ -25,6 +25,7 @@ A lightweight, dependency-free Home Assistant Lovelace card that renders an **an
 - [Quick start](#quick-start)
 - [Visual editor](#visual-editor)
 - [Master layout](#master-layout)
+- [Full example — all options](#full-example--all-options)
 - [Options](#options)
   - [Top-level keys](#top-level-keys)
   - [Power sensor specification](#power-sensor-specification)
@@ -124,31 +125,117 @@ Each optional block has an on/off switch: switching it off removes its key from 
 
 ## Master layout
 
-The card is built on a fixed master diagram (validated in [`docs/design/layout-master.txt`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/design/layout-master.txt) for series and [`docs/design/layout-master-parallele.txt`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/design/layout-master-parallele.txt) for parallel): every element has a fixed slot on the 760-unit canvas, and only configured/available elements are displayed:
+The card uses a fixed **760-unit wide canvas** with the MultiPlus as the central hub: DC blocks on top, AC IN sources on the left, AC OUT loads on the right, and non-protected AC IN loads under the Victron. Placement adapts to the options so the diagram stays compact and balanced without overlaps:
 
-```text
-  top DC zone        MPPT (4 trackers max) · Battery (4 max) · DC auxiliary (4 max)
-  left column        AC IN 2 (generator on AC in 2) above AC IN 1 (PV inverter, grid, generator)
-  centre             MultiPlus (fixed height, ports at fixed y)
-  right column       AC OUT 2 (optional: auxiliary 1, auxiliary 2, PV inverter) above AC OUT 1
-                     (protected: house, auxiliary 1, auxiliary 2, PV inverter)
-  under the Victron  house / auxiliary 1 / auxiliary 2 on AC in (straight tap from AC IN 1)
+- **Top DC row** — only the configured blocks are drawn and they are centered on the MultiPlus axis: one block centered, two centered side by side, three spaced evenly.
+- **AC IN 1 (left)** — sources are centered on the MultiPlus axis (clamped below the top DC bus and below AC IN 2 when a generator is present) and stacked without gaps.
+- **AC OUT 1 (right)** — protected loads stack below AC OUT 2 when it is present, otherwise they sit close to the MultiPlus port.
+- **AC OUT 2 (right, optional)** — its own bus, separate from AC OUT 1; its loads stay above AC OUT 1.
+- **Under the Victron** — non-protected loads on `bus: ac_in` stack tightly just below the MultiPlus.
+- **Bottom crop** — the canvas height is the bottom of the last visible element plus margin.
+- **Series vs parallel** — same zones. In parallel (`topo: parallele`), the under-Victron loads are the **non-protected direct-grid block** and AC OUT 1 is marked as protected by the grid.
+- **Overflow** — legacy `out1` / `out2` lists and extra entities beyond the available slots are appended below the right column (or under the Victron for AC-in loads).
+
+Box heights: 132 units for a three-phase box (`L1/L2/L3 + Total`), 70 units for a single-phase box; the MultiPlus block is 224 units high with the upper ports (AC IN 2 / AC OUT 2) at y = 240 and the lower ports (AC IN 1 / AC OUT 1) at y = 338.
+
+See the [full example — all options](#full-example--all-options) for every block at once.
+
+## Full example — all options
+
+This reference card enables every block and option at once: three-phase system and Victron, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, Essentials on AC OUT 1, Pool on AC OUT 2, the `out1` / `out2` load lists, 4 MPPT trackers, 2 batteries, 4 DC auxiliary inputs and the MultiPlus with its DC / AC measurements. It is also live in the [examples gallery](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html#all-options).
+
+![All options — dark theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.png)
+
+*All options enabled (dark theme).*
+
+![All options — light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options-light.png)
+
+*The same card in light theme.*
+
+```yaml
+type: custom:flow-card
+title: Mon installation
+show_header: true
+system: tri
+victron: tri
+acout1: tri
+topo: serie
+
+generator:
+  entity: sensor.generator_power
+  input: ac_in2
+
+grid:
+  values: [sensor.grid_l1, sensor.grid_l2, sensor.grid_l3]
+  total: sensor.grid_total
+
+micro_in1:
+  values: [sensor.pv_l1, sensor.pv_l2, sensor.pv_l3]
+  total: sensor.pv_total
+
+house:
+  bus: ac_in
+  values: [sensor.house_l1, sensor.house_l2, sensor.house_l3]
+  total: sensor.house_total
+
+aux1:
+  name: Essentials
+  entity: sensor.critical_power
+  bus: ac_out1
+aux2:
+  name: Pool
+  entity: sensor.pool_power
+  bus: ac_out2
+
+out1:
+  - name: Workshop
+    entity: sensor.workshop_power
+out2:
+  - name: AC out 2 load
+    entity: sensor.out2_load_power
+micro_out1: sensor.micro_out1_power
+micro_out2: sensor.micro_out2_power
+
+mppt:
+  total: sensor.mppt_total
+  items:
+    - { name: South, entity: sensor.mppt_t1 }
+    - { name: West, entity: sensor.mppt_t2 }
+    - { name: East, entity: sensor.mppt_t3 }
+    - { name: North, entity: sensor.mppt_t4 }
+
+battery:
+  items:
+    - { name: B1, entity: sensor.battery_1_power, soc: sensor.battery_soc }
+    - { name: B2, entity: sensor.battery_2_power }
+
+aux_dc:
+  items:
+    - { name: Charger, entity: sensor.dc_charger_power }
+    - { name: Alternator, entity: sensor.alternator_power }
+    - { name: DC-DC, entity: sensor.dcdc_power }
+    - { name: Aux. 4, entity: sensor.aux_dc4_power }
+
+inverter:
+  values: [sensor.v_l1, sensor.v_l2, sensor.v_l3]
+  total: sensor.v_total
+  nominal: 5
+  phases: true
+  dc:
+    voltage: sensor.vebus_dc_voltage
+    current: sensor.vebus_dc_current
+    power: sensor.inverter_power
+  ac:
+    voltage: sensor.vebus_ac_out_voltage
+    current: sensor.vebus_ac_out_current
+    power: sensor.vebus_ac_out_power
+    frequency: sensor.vebus_ac_out_frequency
+  ac_in:
+    voltage: sensor.vebus_ac_in_voltage
+    current: sensor.vebus_ac_in_current
+    power: sensor.vebus_ac_in_power
+    frequency: sensor.vebus_ac_in_frequency
 ```
-
-- **Masking, not reflow**: if an entity is absent, its slot stays empty; the positions of all other elements never change.
-- **Bottom crop**: the canvas height is the bottom of the last visible element plus margin; only the bottom is cropped, so visible slots never move.
-- **Series vs parallel**: same slot map. In parallel (`topo: parallele`), the under-Victron loads are the **non-protected direct-grid block** (house / auxiliary 1 / auxiliary 2) and AC OUT 1 is marked as protected by the grid.
-- **Overflow**: the legacy `out1` / `out2` lists and extra entities beyond the reserved slots are appended below the master, in the right column (or under the Victron for AC-in loads).
-
-| Slot | Position (SVG units, centre) | Zone phases |
-|---|---|---|
-| AC IN 2 · generator | left, y = 240 | `system` |
-| AC IN 1 · PV inverter / grid / generator | left, y = 384 / 528 / 672 | `system` |
-| AC OUT 2 · auxiliary 1 / auxiliary 2 / PV inverter | right, y = 100 / 240 / 384 | `system` |
-| AC OUT 1 · house (protected) / auxiliary 1 / auxiliary 2 / PV inverter | right, y = 528 / 672 / 816 / 960 | `acout1` |
-| house / auxiliary 1 / auxiliary 2 on AC in | under Victron, y = 516 / 660 / 804 | `system` |
-
-Box heights: 132 units for a three-phase box (`L1/L2/L3 + Total`), 70 units for a single-phase box; the MultiPlus block is always 224 units high with the upper ports (AC IN 2 / AC OUT 2) at y = 240 and the lower ports (AC IN 1 / AC OUT 1) at y = 338.
 
 ## Options
 
