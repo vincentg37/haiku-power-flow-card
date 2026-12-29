@@ -311,7 +311,7 @@
         check('Shadow DOM avec <ha-card>', html().includes('<ha-card'));
         check('SVG rendu dans la carte', html().includes('<svg viewBox="0 0 760'));
         check('titre affiché (show_header)', html().includes('Mon installation'));
-        check('particules présentes', card.shadowRoot.querySelectorAll('.particles circle').length > 0);
+        check('particules présentes (canvas)', !!card.shadowRoot.querySelector('canvas') && card._particles.routes.length > 0 && !!card._particles.ctx);
 
         if (sc.id === 'mono-serie') {
           check('entités : Réseau / Maison / Voiture', ['Réseau', 'Maison', 'Voiture'].every((t) => html().includes(t)));
@@ -438,6 +438,31 @@
         // robustesse : entité indisponible
         card.hass = { states: { 'sensor.house_power': { state: 'unavailable', attributes: {} } } };
         check('entité unavailable → pas de plantage', html().includes('<svg'));
+
+        // E : mise à jour incrémentale (valeurs seules) sans reconstruire le SVG/canvas
+        applyScene(sc);
+        const svgInc0 = card.shadowRoot.querySelector('svg');
+        const cvsInc0 = card.shadowRoot.querySelector('canvas');
+        const routesInc0 = card._particles.routes;
+        card.hass = makeHass({ 'sensor.house_power': 1500 });
+        const svgInc1 = card.shadowRoot.querySelector('svg');
+        check('E : valeurs seules → SVG et canvas conservés (incrémental)',
+          svgInc1 === svgInc0 && card.shadowRoot.querySelector('canvas') === cvsInc0 && card._particles.routes === routesInc0);
+        check('E : texte mis à jour sur place (Maison 1,5 kW)',
+          card.shadowRoot.innerHTML.includes('>1,5 kW<') && !card.shadowRoot.innerHTML.includes('>1,4 kW<'));
+        const routeEls = Array.from(card.shadowRoot.querySelectorAll('.flow-route'));
+        check('E : vitesses cibles des particules mises à jour',
+          routeEls.length === card._particles.routes.length
+          && card._particles.routes.every((r, i) => r.target === Number(routeEls[i].getAttribute('data-speed'))));
+        const incHtml = svgInc1.outerHTML;
+        card.setConfig(sc.config);
+        card.hass = makeHass({ 'sensor.house_power': 1500 });
+        check('E : DOM incrémental identique au rendu complet', card.shadowRoot.querySelector('svg').outerHTML === incHtml);
+        const svgBeforeStruct = card.shadowRoot.querySelector('svg');
+        card.hass = makeHass({ 'sensor.house_power': 1500, 'sensor.grid_power': 600 });
+        check('E : changement de structure (sens réseau) → reconstruction complète',
+          card.shadowRoot.querySelector('svg') !== svgBeforeStruct);
+        applyScene(sc);
 
         flush();
         yamlEl.textContent = toYaml(sc.config);

@@ -64,7 +64,7 @@ const STYLES = `
   }
   .header { padding: 12px 16px 0; }
   .title { font-size: 16px; font-weight: 600; }
-  .scene { padding: 6px 10px 12px; overflow-x: auto; }
+  .scene { position: relative; padding: 6px 10px 12px; overflow-x: auto; }
   .scene svg { display: block; width: 100%; height: auto; }
 
   .bus-label { fill: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; }
@@ -158,76 +158,219 @@ function flow(path, color, power) {
   return `${base}<path class="flow-route" d="${path}" data-color="${color}" data-speed="${speed.toFixed(1)}"/>`;
 }
 
-// Moteur de particules. La position de chaque flux est conservée d'un rendu
-// à l'autre : une mise à jour des capteurs ne fait pas repartir l'animation.
+// Moteur de particules (canvas dédié). Chaque chemin est pré-échantillonné une
+// seule fois (table de points, fini des getPointAtLength() par frame), et le
+// rendu des points se fait dans un unique <canvas> superposé au SVG : plus aucune
+// création/mutation de nœuds SVG par frame, ni recalcul de style du DOM animé.
+// La position de chaque flux reste conservée d'un rendu à l'autre.
 const SPACING = 30;
 const FADE = 14;
-const SVG_NS = 'http://www.w3.org/2000/svg';
+const SAMPLE_STEP = 2; // pas d'échantillonnage des chemins (unités SVG)
+// Limite de cadence : 30 fps. La boucle rAF continue de battre à la cadence de
+// l'écran, mais le rendu n'est exécuté que toutes ~33 ms (marge de 2 ms pour
+// absorber la gigue des horodatages rAF sur les écrans 60/120 Hz).
+const FRAME_MS = 1000 / 30 - 2;
+
+function samplePath(path, step) {
+  // Pré-échantillonnage : un tableau plat x,y intercalés, indexé directement à
+  // l'animation (fini des getPointAtLength() par frame et de toute allocation).
+  const total = path.getTotalLength();
+  const n = Math.ceil(total / step);
+  const pts = new Float32Array((n + 1) * 2);
+  for (let i = 0; i <= n; i += 1) {
+    const p = path.getPointAtLength(Math.min(total, i * step));
+    pts[i * 2] = p.x;
+    pts[i * 2 + 1] = p.y;
+  }
+  return { len: total, pts };
+}
+
+// Résout les couleurs CSS (var(--…)) déclarées sur les traits de flux vers des
+// couleurs concrètes (rgb/hex), en lisant le style calculé du SVG.
+function resolveFlowColors(svg) {
+  const map = {};
+  for (const p of svg.querySelectorAll('.flow-base')) {
+    const key = p.getAttribute('stroke');
+    if (key && key.indexOf('var(') === 0 && !(key in map)) {
+      map[key] = getComputedStyle(p).stroke;
+    }
+  }
+  return map;
+}
 
 class Particles {
   constructor() {
     this.state = new Map();
     this.routes = [];
+    this.svg = null;
+    this.canvas = null;
+    this.ctx = null;
+    this.scale = 1;
+    this.vbW = 760;
+    this._ro = null;
+    this._visible = true;
     this.frame = 0;
     this.last = 0;
     this.tick = this.tick.bind(this);
   }
 
+  // Met en pause/relance l'animation selon la visibilité réelle (carte dans le
+  // viewport ET onglet actif) : hors écran ou onglet caché → rAF arrêté → ~0 CPU.
+  setVisible(visible) {
+    if (this._visible === visible) return;
+    this._visible = visible;
+    if (visible) this.start();
+    else this.stop();
+  }
+
   sync(svg) {
-    const layer = document.createElementNS(SVG_NS, 'g');
-    layer.setAttribute('class', 'particles');
+    const scene = svg.parentElement;
+    if (this.canvas && this.canvas.parentElement === scene) scene.removeChild(this.canvas);
+    if (this._ro) { this._ro.disconnect(); this._ro = null; }
+
+    const colors = resolveFlowColors(svg);
     const state = new Map();
-    this.routes = Array.from(svg.querySelectorAll('.flow-route'), (path) => {
+    const routes = [];
+    for (const path of Array.from(svg.querySelectorAll('.flow-route'))) {
       const key = path.getAttribute('d');
-      const color = path.getAttribute('data-color');
+      const colorVar = path.getAttribute('data-color');
       const target = Number(path.getAttribute('data-speed'));
-      const length = path.getTotalLength();
       const st = this.state.get(key) || { phase: 0, speed: target };
       state.set(key, st);
-      const dots = Array.from({ length: Math.ceil(length / SPACING) }, () => {
-        const g = document.createElementNS(SVG_NS, 'g');
-        for (const [r, opacity] of [[4.2, 0.22], [2.4, 1]]) {
-          const c = document.createElementNS(SVG_NS, 'circle');
-          c.setAttribute('r', r);
-          c.setAttribute('fill', color);
-          c.setAttribute('opacity', opacity);
-          g.appendChild(c);
-        }
-        layer.appendChild(g);
-        return g;
-      });
-      return { path, length, target, st, dots };
-    });
+      routes.push({ samples: samplePath(path, SAMPLE_STEP), colorVar, color: colors[colorVar] || '#fff', target, st });
+    }
     this.state = state;
-    svg.appendChild(layer);
+    this.routes = routes;
+
+    const vb = (svg.getAttribute('viewBox') || '').split(' ').map(Number);
+    this.vbW = vb.length === 4 && vb[2] ? vb[2] : 760;
+
+    const canvas = document.createElement('canvas');
+    canvas.style.position = 'absolute';
+    canvas.style.pointerEvents = 'none';
+    canvas.style.zIndex = '1';
+    canvas.style.borderRadius = 'inherit';
+    scene.appendChild(canvas);
+    this.canvas = canvas;
+    this.svg = svg;
+    this.scene = scene;
+    this._fitCanvas();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this._ro = new ResizeObserver(() => this._fitCanvas());
+      this._ro.observe(scene);
+    }
+
     this.draw(0);
     this.start();
   }
 
+  // Recalcule la taille/position du canvas pour qu'il recouvre exactement le SVG
+  // rendu (et normalise les pixels selon devicePixelRatio). La position est
+  // déduite de l'écart entre les boîtes du SVG et de la scène (les éléments SVG
+  // n'ont pas d'offsetParent HTML, on ne peut pas utiliser offsetLeft/offsetTop).
+  _fitCanvas() {
+    if (!this.svg || !this.canvas || !this.scene) return;
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+    const rect = this.svg.getBoundingClientRect();
+    const sceneRect = this.scene.getBoundingClientRect();
+    const cw = Math.max(1, Math.round(rect.width * dpr));
+    const ch = Math.max(1, Math.round(rect.height * dpr));
+    if (cw === this.canvas.width && ch === this.canvas.height) return;
+    this.canvas.width = cw;
+    this.canvas.height = ch;
+    this.canvas.style.width = Math.round(rect.width) + 'px';
+    this.canvas.style.height = Math.round(rect.height) + 'px';
+    this.canvas.style.left = Math.round(rect.left - sceneRect.left) + 'px';
+    this.canvas.style.top = Math.round(rect.top - sceneRect.top) + 'px';
+    this.ctx = this.canvas.getContext('2d');
+    this.scale = cw / this.vbW;
+    this.draw(0);
+  }
+
+  refreshTheme() {
+    if (!this.svg) return;
+    const colors = resolveFlowColors(this.svg);
+    for (const r of this.routes) {
+      const c = colors[r.colorVar];
+      if (c) r.color = c;
+    }
+    this.draw(0);
+  }
+
+  // Mise à jour incrémentale : la structure (donc l'ordre des flux) est
+  // inchangée, seules les vitesses cibles évoluent. Aucun ré-échantillonnage.
+  updateTargets(svg) {
+    if (!svg) return false;
+    const els = svg.querySelectorAll('.flow-route');
+    if (els.length !== this.routes.length) return false;
+    for (let i = 0; i < els.length; i += 1) {
+      const t = Number(els[i].getAttribute('data-speed'));
+      if (Number.isFinite(t)) this.routes[i].target = t;
+    }
+    return true;
+  }
+
   draw(dt) {
-    for (const { path, length, target, st, dots } of this.routes) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const s = this.scale;
+    const step = SAMPLE_STEP;
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const rBig = 4.2 * s;
+    const rSmall = 2.4 * s;
+    for (const { samples, target, st, color } of this.routes) {
+      const pts = samples.pts;
+      const length = samples.len;
+      const nSteps = pts.length / 2 - 1;
       st.speed += (target - st.speed) * Math.min(1, dt * 3);
       st.phase = (st.phase + st.speed * dt) % SPACING;
-      dots.forEach((dot, i) => {
+      const dots = Math.ceil(length / SPACING);
+      ctx.fillStyle = color;
+      for (let i = 0; i < dots; i += 1) {
         const at = st.phase + i * SPACING;
         const alpha = Math.max(0, Math.min(1, at / FADE, (length - at) / FADE));
-        dot.setAttribute('opacity', alpha.toFixed(2));
-        if (alpha <= 0) return;
-        const pt = path.getPointAtLength(at);
-        dot.setAttribute('transform', `translate(${pt.x.toFixed(2)},${pt.y.toFixed(2)})`);
-      });
+        if (alpha <= 0) continue;
+        // interpolation linéaire indexée (aucune allocation par frame)
+        const f = at / step;
+        let k = f | 0;
+        if (k >= nSteps) k = nSteps - 1;
+        const idx = k * 2;
+        const x1 = pts[idx];
+        const y1 = pts[idx + 1];
+        const x2 = pts[idx + 2];
+        const y2 = pts[idx + 3];
+        const t = f - k;
+        const x = (x1 + (x2 - x1) * t) * s;
+        const y = (y1 + (y2 - y1) * t) * s;
+        ctx.globalAlpha = alpha * 0.22;
+        ctx.beginPath();
+        ctx.arc(x, y, rBig, 0, 6.2832);
+        ctx.fill();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(x, y, rSmall, 0, 6.2832);
+        ctx.fill();
+      }
     }
+    ctx.globalAlpha = 1;
   }
 
   tick(now) {
-    const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0;
+    const elapsed = this.last ? now - this.last : 0;
+    // Cadence plafonnée à 30 fps : on saute les frames rAF trop rapprochées.
+    if (this.last && elapsed < FRAME_MS) {
+      this.frame = requestAnimationFrame(this.tick);
+      return;
+    }
+    const dt = this.last ? Math.min(0.05, elapsed / 1000) : 0;
     this.last = now;
     this.draw(dt);
     this.frame = requestAnimationFrame(this.tick);
   }
 
   start() {
-    if (this.frame || !this.routes.length || typeof requestAnimationFrame !== 'function') return;
+    if (this.frame || !this._visible || !this.routes.length || typeof requestAnimationFrame !== 'function') return;
     this.last = 0;
     this.frame = requestAnimationFrame(this.tick);
   }
@@ -235,6 +378,12 @@ class Particles {
   stop() {
     if (this.frame) cancelAnimationFrame(this.frame);
     this.frame = 0;
+  }
+
+  disconnect() {
+    this.stop();
+    this._visible = true;
+    if (this._ro) { this._ro.disconnect(); this._ro = null; }
   }
 }
 
@@ -1083,6 +1232,47 @@ function escapeXml(value) {
     .replaceAll("'", '&#39;');
 }
 
+function decodeXml(value) {
+  if (value.indexOf('&') === -1) return value;
+  return value.replace(/&(lt|gt|quot|#39|amp);/g, (m, e) => (
+    e === 'lt' ? '<' : e === 'gt' ? '>' : e === 'quot' ? '"' : e === '#39' ? "'" : '&'
+  ));
+}
+
+// Sépare un rendu SVG en « squelette » structurel (balises, attributs, tracés)
+// et valeurs dynamiques (contenus des <text>, data-speed des flux). Si le
+// squelette est identique d'un relevé à l'autre, seules ces valeurs changent :
+// le DOM et le canvas de particules sont alors mis à jour sur place, sans
+// reconstruire le SVG ni ré-échantillonner les chemins.
+function analyzeSvg(svgText) {
+  const texts = [];
+  let skeleton = svgText.replace(/<text([^>]*)>([^<]*)<\/text>/g, (m, attrs, content) => {
+    texts.push(decodeXml(content));
+    return `<text${attrs}></text>`;
+  });
+  const speeds = [];
+  skeleton = skeleton.replace(/data-speed="([^"]*)"/g, (m, value) => {
+    speeds.push(value);
+    return 'data-speed=""';
+  });
+  return { skeleton, texts, speeds };
+}
+
+function patchSvgValues(svg, data) {
+  const textEls = svg.querySelectorAll('text');
+  const routeEls = svg.querySelectorAll('.flow-route');
+  if (textEls.length !== data.texts.length || routeEls.length !== data.speeds.length) return false;
+  for (let i = 0; i < textEls.length; i += 1) {
+    const el = textEls[i];
+    if (el.textContent !== data.texts[i]) el.textContent = data.texts[i];
+  }
+  for (let i = 0; i < routeEls.length; i += 1) {
+    const el = routeEls[i];
+    if (el.getAttribute('data-speed') !== data.speeds[i]) el.setAttribute('data-speed', data.speeds[i]);
+  }
+  return true;
+}
+
 function gridSourceText(scene) {
   const grid = scene.acIn1.find((e) => e.kind === 'grid');
   const parts = [];
@@ -1104,6 +1294,7 @@ class FlowCard extends HTMLElement {
     this._hass = null;
     this._built = false;
     this._sig = null;
+    this._skeleton = null;
     this._particles = new Particles();
   }
 
@@ -1143,11 +1334,32 @@ class FlowCard extends HTMLElement {
   connectedCallback() {
     if (this._config && !this._built) this._build();
     this._syncTheme(true);
+    // Pause automatique : carte hors écran ou onglet caché → l'animation s'arrête
+    // (économie CPU), et reprend quand elle redevient visible.
+    if (typeof IntersectionObserver !== 'undefined' && !this._io) {
+      this._io = new IntersectionObserver((entries) => {
+        this._particles.setVisible(entries.some((e) => e.isIntersecting));
+      }, { rootMargin: '200px 0px 200px 0px' });
+      this._io.observe(this);
+    }
+    if (!this._visHandler) {
+      this._visHandler = () => this._particles.setVisible(!document.hidden);
+      document.addEventListener('visibilitychange', this._visHandler);
+      this._particles.setVisible(!document.hidden);
+    }
     this._particles.start();
   }
 
   disconnectedCallback() {
-    this._particles.stop();
+    if (this._io) {
+      this._io.disconnect();
+      this._io = null;
+    }
+    if (this._visHandler) {
+      document.removeEventListener('visibilitychange', this._visHandler);
+      this._visHandler = null;
+    }
+    this._particles.disconnect();
   }
 
   _syncTheme(force = false) {
@@ -1165,7 +1377,10 @@ class FlowCard extends HTMLElement {
       if (tl !== null) lum = tl > 0.5 ? 0 : 1;
     }
     const theme = lum !== null && lum > 0.55 ? 'light' : 'dark';
-    if (this.getAttribute('data-theme') !== theme) this.setAttribute('data-theme', theme);
+    if (this.getAttribute('data-theme') !== theme) {
+      this.setAttribute('data-theme', theme);
+      this._particles.refreshTheme();
+    }
   }
 
   _build() {
@@ -1179,6 +1394,7 @@ class FlowCard extends HTMLElement {
       ${SPRITE}`;
     this._built = true;
     this._sig = null;
+    this._skeleton = null;
     this._syncTheme(true);
   }
 
@@ -1190,7 +1406,19 @@ class FlowCard extends HTMLElement {
     this._sig = sig;
     const host = this.shadowRoot.querySelector('[data-scene]');
     if (!host) return;
-    host.innerHTML = renderSvg(scene);
+    const svgText = renderSvg(scene);
+    const out = analyzeSvg(svgText);
+    const existing = host.querySelector('svg');
+    // Chemin incrémental : même squelette structurel → seuls les textes et les
+    // vitesses des flux changent. On patche sur place : pas de innerHTML, pas de
+    // recréation du canvas, pas de getPointAtLength, pas de reflow complet.
+    if (existing && this._skeleton === out.skeleton
+        && this._particles.routes.length === out.speeds.length
+        && patchSvgValues(existing, out)) {
+      this._particles.updateTargets(existing);
+      return;
+    }
+    host.innerHTML = svgText;
     const svgEl = host.querySelector('svg');
     // Réserve la hauteur dès le rendu (ratio du viewBox) pour éviter tout
     // chevauchement en vue masonry / sections avant la mesure du navigateur.
@@ -1198,6 +1426,7 @@ class FlowCard extends HTMLElement {
       const vb = (svgEl.getAttribute('viewBox') || '').split(' ');
       if (vb.length === 4 && Number(vb[2]) && Number(vb[3])) host.style.aspectRatio = `${vb[2]} / ${vb[3]}`;
     }
+    this._skeleton = out.skeleton;
     this._particles.sync(svgEl);
   }
 }
