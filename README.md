@@ -12,10 +12,10 @@ A lightweight, dependency-free Home Assistant Lovelace card that renders an **an
 - **Adaptive layout**: the MultiPlus is the central hub; the top DC blocks are centered on its axis, sources and loads are distributed around it, and the card is cropped at the bottom after the last visible element — no useless blank space and no overlaps.
 - **Smooth animated flows**: particles follow each cable in the real direction of power, speed scales with power, and the animation is not restarted by sensor updates.
 - **Cumulative bus segments**: a source feeds the bus, a load draws from it; each segment of the bus shows the actual power flowing through it.
-- **Victron MultiPlus block**: mono or three-phase (`P` or `L1/L2/L3` + `Total`), nominal kVA, series / parallel topology, source label, optional DC / AC measurements (voltage, current, power, frequency).
+- **Central Inverter block**: mono or three-phase with configurable row labels (`inverter.row_labels`, default `P` or `L1/L2/L3`), detail rows + measurements + source inside the tile and **Total at the bottom**, customizable title, nominal kVA, series / parallel topology and optional DC / AC measurements (voltage, current, power, frequency).
 - **Full DC zone**: MPPT block (up to 4 trackers), battery block (up to 4 batteries), DC auxiliary block (up to 4 signed DC inputs), each with a **Total** row as soon as it contains several rows.
-- **Flexible AC zones**: AC IN 2 above AC IN 1 on the left (generator on AC in 2, then PV inverter, grid and generator on AC in 1); AC OUT 2 (optional) above AC OUT 1 (protected) on the right; house / auxiliary 1 / auxiliary 2 / PV inverter slots per zone.
-- **Parallel topology (`//`)**: the grid directly feeds the non-protected loads (house / auxiliary 1 / auxiliary 2 block under the Victron), the MultiPlus is a branch on AC IN 1 and feeds the protected AC OUT 1.
+- **Flexible AC zones**: AC IN 2 above AC IN 1 on the left (generator on AC in 2, then PV inverter, grid and generator on AC in 1); AC OUT 1 / AC OUT 2 on the right as two strictly identical outputs (custom display names via `out1_name` / `out2_name`, only top/bottom placement differs via `acout_bottom`); house / auxiliary 1 / auxiliary 2 / PV inverter slots per zone.
+- **Parallel topology (`//`)**: the grid directly feeds the grid-side loads (house / auxiliary 1 / auxiliary 2 block under the Victron), the central inverter is a branch on AC IN 1 and feeds AC OUT 1 / AC OUT 2.
 - **Built-in visual editor**: the Lovelace card editor provides a graphical UI (collapsible sections, entity pickers, switches, lists) for every option — raw YAML stays available through **Show code editor**.
 - **Fits a dashboard column**: the SVG canvas is 760 units wide and scales to the card width.
 
@@ -70,7 +70,7 @@ A lightweight, dependency-free Home Assistant Lovelace card that renders an **an
 
 ## Quick start
 
-Minimal configuration: grid on AC in 1, house (protected) on AC out 1, two MPPT trackers, a battery and the MultiPlus:
+Minimal configuration: grid on AC in 1, house on AC OUT 1, two MPPT trackers, a battery and the central inverter:
 
 ```yaml
 type: custom:flow-card
@@ -105,44 +105,48 @@ A fully commented example is available in [`config.example.yaml`](https://github
 
 The card ships its own Lovelace configuration element (`getConfigElement` / `getStubConfig`), so **Edit card** in a dashboard opens a graphical editor instead of raw YAML:
 
-![Visual card editor — Général section and live preview](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-general.png)
+![Visual card editor — General section and live preview](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-general.png)
 
 *The visual editor (left) updates the card preview (right) live.*
 
-- **Général** — title, header, phase modes (`system`, `victron`, `acout1`), topology (`serie` / `parallele`) and `kw_threshold` (presets 1 / 100 / 1000 / 10000 W or custom value).
-- **Réseau & AC IN** — grid, generator (AC IN 1 or dedicated AC IN 2) and PV inverter on AC IN 1.
-- **Maison & AC OUT 1** — house (protected AC OUT 1 or non-protected `bus: ac_in`), auxiliary 1 / 2 (name, bus), PV inverter on AC OUT 1 and the `out1` load list.
-- **AC OUT 2 (optionnel)** — PV inverter on AC OUT 2 and the `out2` load list.
-- **Énergie DC** — MPPT, battery and DC auxiliary blocks: optional `total` entity, up to 4 rows each (name, entity, SOC for batteries, `invert`, `reverse`), add / remove rows.
-- **MultiPlus (onduleur)** — displayed values (1 entity or 3 phases), total, nominal kVA, `phases` override and the optional DC / AC out / AC in measurements.
-- **Avancé** — legacy `ev` key.
+- **General** — card language (English by default / French), title, header, AC IN/OUT label and AC bus net value visibility, phase modes (`system`, `victron`, `acout1`, `acout2`), bottom AC OUT placement (`acout_bottom`) and `kw_threshold` (presets 1 / 100 / 1000 / 10000 W or custom value). Switching Mono/Tri keeps the values already entered (single entity ↔ L1/L2/L3).
+- **Grid & AC IN** — grid, generator (AC IN 1 or dedicated AC IN 2) and PV inverter on AC IN 1.
+- **House** — house (values, total, optional voltage / current / power / frequency measurements) and connection `AC OUT 1`, `AC OUT 2` or `AC IN`. The house tile always stays under the inverter; its connection selects the feeding bus.
+- **AC OUT 1** — display name (`out1_name`), PV inverter on AC OUT 1 and the `out1` load list.
+- **AC OUT 2** — display name (`out2_name`), PV inverter on AC OUT 2 and the `out2` load list. Strictly the same configuration as AC OUT 1; only top/bottom placement changes (`acout_bottom`).
+- **Auxiliary loads** — free auxiliary 1 / 2 loads (name, bus AC OUT 1 / AC OUT 2 / AC IN) and Under House placement.
+- **DC energy** — MPPT, battery and DC auxiliary blocks: optional `total` entity, up to 4 rows each (name, entity, SOC for batteries, `invert`, `reverse`), add / remove rows.
+- **Central Inverter** — customizable displayed title (`inverter.title`, default "Central Inverter"), displayed values (1 entity or 3 phases), row labels (`inverter.row_labels`), total, nominal kVA, `phases` override and the optional DC / AC out / AC in measurements.
+- **Advanced** — legacy `ev` key.
 
 | Loads and auxiliary buses (`bus`, three-phase values) | DC blocks (MPPT, batteries, DC auxiliary) |
 |---|---|
-| ![Maison & AC OUT 1 section](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-loads.png) | ![Énergie DC section](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-dc.png) |
+| ![Loads and auxiliary buses](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-loads.png) | ![DC energy section](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/editor-dc.png) |
 
-Each optional block has an on/off switch: switching it off removes its key from the configuration. Power fields accept either one entity or three phase entities + optional total, with `invert` / `phases` options. Empty sections start collapsed, unknown keys are preserved, and every change updates the card preview live (the YAML editor remains available through **Show code editor** in the dialog). Options not exposed by the editor (CSS colour variables, `invert` / `reverse` on a DC block `total`) can still be edited in YAML.
+Every load row in the AC OUT 1 / AC OUT 2 sections also has a **Connection (bus) → AC OUT 1 / AC OUT 2** choice: switching output moves the load (name, entity, measurements and Under House placement preserved) to the other section without recreating it. House connection accepts AC OUT 1, AC OUT 2 or AC IN.
+
+Each optional block has an on/off switch: switching it off removes its key from the configuration. Power fields accept either one entity or three phase entities + optional total, with `invert` / `phases` options. All sections start collapsed when the editor opens, unknown keys are preserved, and every change updates the card preview live (the YAML editor remains available through **Show code editor** in the dialog). Options not exposed by the editor (CSS colour variables, `invert` / `reverse` on a DC block `total`) can still be edited in YAML.
 
 ## Master layout
 
-The card uses a fixed **760-unit wide canvas** with the MultiPlus as the central hub: DC blocks on top, AC IN sources on the left, AC OUT loads on the right, and non-protected AC IN loads under the Victron. Placement adapts to the options so the diagram stays compact and balanced without overlaps:
+The card uses a fixed **760-unit wide canvas** with the central inverter as the hub: DC blocks on top, AC IN sources on the left, AC OUT loads on the right, and AC IN loads under the inverter. Placement adapts to the options so the diagram stays compact and balanced without overlaps:
 
 - **Top DC row** — only the configured blocks are drawn and they are centered on the MultiPlus axis: one block centered, two centered side by side, three spaced evenly.
 - **AC IN 1 (left)** — sources are centered on the MultiPlus axis (clamped below the top DC bus and below AC IN 2 when a generator is present) and stacked without gaps.
-- **AC OUT 1 (right)** — protected loads stack below AC OUT 2 when it is present, otherwise they sit close to the MultiPlus port.
-- **AC OUT 2 (right, optional)** — its own bus, separate from AC OUT 1; its loads stay above AC OUT 1.
-- **Under the Victron** — non-protected loads on `bus: ac_in` stack tightly just below the MultiPlus.
+- **AC OUT 1 / AC OUT 2 outputs (right)** — both outputs are identical (same configuration, no protected/unprotected notion); only placement changes. By default AC OUT 2 is on top and AC OUT 1 at the bottom; option `acout_bottom: out2` (editor: **General → Bottom AC OUT**) puts AC OUT 1 on top and AC OUT 2 at the bottom. The bottom output uses the inner bus (x=520), the top output the outer bus (x=562). The bus label shows `out1_name` / `out2_name` (default `AC OUT 1` / `AC OUT 2`). House and `under: true` loads connect to the output selected in their configuration (`house.bus` / load `bus`); set `acout_bottom` to the output feeding them for a crossing-free layout (otherwise crossing branches use small hop arcs).
+- **Under the inverter** — the house always stays in this zone, below the central inverter, whatever its connection (`AC OUT 1`, `AC OUT 2` or `AC IN`); only its feeding bus changes. With `metrics`, it spans the full MultiPlus width (232 units) and pushes the following auxiliaries down: single-phase detail row + divider + **Total at the bottom**, or per-phase `L1/L2/L3` detail rows + divider + **Total at the bottom**. Loads on `bus: ac_in` stack tightly beneath it. A single load on the bottom output is centered on the port for a straight horizontal flow without a bend.
+- **Central Inverter** — fixed 224-unit block: title/subtitle, phase rows (`P` or `L1/L2/L3`, labels configurable via `inverter.row_labels`), optional DC / AC out / AC in measurements and the source line inside the tile, divider and **Total at the bottom**.
 - **Bottom crop** — the canvas height is the bottom of the last visible element plus margin.
-- **Series vs parallel** — same zones. In parallel (`topo: parallele`), the under-Victron loads are the **non-protected direct-grid block** and AC OUT 1 is marked as protected by the grid.
+- **Series vs parallel** — same zones. In parallel (`topo: parallele`), the under-inverter loads form the **direct-grid block** with the `direct link //` label (the series `house / auxiliary on AC in` label is not drawn).
 - **Overflow** — legacy `out1` / `out2` lists and extra entities beyond the available slots are appended below the right column (or under the Victron for AC-in loads).
 
-Box heights: 132 units for a three-phase box (`L1/L2/L3 + Total`), 70 units for a single-phase box; the MultiPlus block is 224 units high with the upper ports (AC IN 2 / AC OUT 2) at y = 240 and the lower ports (AC IN 1 / AC OUT 1) at y = 338.
+Box heights: 132 units for a three-phase box (`L1/L2/L3 + Total`), 70 units for a single-phase box; a wide under-inverter tile with measurements is 132 units high for per-phase rows, 98 units for a single-phase detail row + Total (and 70 + 2 compact measurement lines = 112 units for narrow mono tiles). The central inverter block is 224 units high with the upper ports (AC IN 2 / AC OUT 2) at y = 240 and the lower ports (AC IN 1 / AC OUT 1) at y = 338.
 
 See the [full example — all options](#full-example--all-options) for every block at once.
 
 ## Full example — all options
 
-This reference card enables every block and option at once: three-phase system and Victron, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, Essentials on AC OUT 1, Pool on AC OUT 2, the `out1` / `out2` load lists, 4 MPPT trackers, 2 batteries, 4 DC auxiliary inputs and the MultiPlus with its DC / AC measurements. It is also live in the [examples gallery](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html#all-options).
+This reference card enables every block and option at once: three-phase system and central inverter, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, Essentials on AC OUT 1, Pool on AC OUT 2, the `out1` / `out2` load lists, 4 MPPT trackers, 2 batteries, 4 DC auxiliary inputs and the inverter's DC / AC measurements. It is also live in the [examples gallery](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html#all-options).
 
 ![All options — dark theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/all-options.png?v=3)
 
@@ -159,6 +163,7 @@ show_header: true
 system: tri
 victron: tri
 acout1: tri
+acout2: tri
 topo: serie
 
 generator:
@@ -246,25 +251,32 @@ inverter:
 | `type` | string | — | `custom:flow-card` (required). |
 | `title` | string | `Flux énergie` | Card title. Displayed only when `show_header: true`. |
 | `show_header` | boolean | `false` | Show the title above the diagram. |
-| `system` | `mono` \| `tri` | `mono` | Phase mode of the AC system (see [Phases](#phases-mono--tri)): `grid`, `generator`, `micro_in1`, `house`/`aux1`/`aux2` on `bus: ac_in`, `out2`, `micro_out2`, `aux1`/`aux2` on `bus: ac_out2`. |
-| `victron` | `mono` \| `tri` | `mono` | Inverter block rows: `P` (mono) or `L1`, `L2`, `L3` (tri). |
-| `acout1` | `mono` \| `tri` | `mono` | Phase mode of the AC out 1 side: `house`/`aux1`/`aux2` on AC out 1, `micro_out1`, `out1` loads. |
-| `topo` | `serie` \| `parallele` | `serie` | Coupling topology. `parallele` marks AC OUT 1 as protected by the grid and labels the under-Victron loads as direct link `//` (non-protected). |
+| `lang` | `en` \| `fr` | `en` | UI language (card + editor) and number formatting: **English by default**, French with `lang: fr` (`language` alias accepted). |
+| `show_bus_labels` | boolean | `true` | Show `AC IN 1/2` labels and the AC OUT output names (`out1_name` / `out2_name`, default `AC OUT 1` / `AC OUT 2`) on the card. `false` hides them. |
+| `show_net_values` | boolean | `true` | Show the arrowed AC bus net values (`→ 1.2 kW` / `← …`). `false` hides them. |
+| `system` | `mono` \| `tri` | `mono` | Phase mode of the AC system (see [Phases](#phases-mono--tri)): `grid`, `generator`, `micro_in1`, `house`, `aux1`/`aux2` on `bus: ac_in`. |
+| `victron` | `mono` \| `tri` | `mono` | Central inverter rows: `P` (mono) or `L1`, `L2`, `L3` (tri), labels customizable via `inverter.row_labels`. |
+| `acout1` | `mono` \| `tri` | `mono` | Phase mode of the AC OUT 1 side: `aux1`/`aux2` on AC OUT 1, `micro_out1`, `out1` loads (the house follows `system`). |
+| `acout2` | `mono` \| `tri` | follows `system` | Phase mode of the AC OUT 2 side: `aux1`/`aux2` on AC OUT 2, `micro_out2`, `out2` loads. |
+| `acout_bottom` | `out1` \| `out2` | `out1` | Which AC OUT output is drawn at the bottom (inner bus feeding the under-House zone). Choose the output that feeds House / under-House loads for a crossing-free layout. |
+| `out1_name` | string | `AC OUT 1` | Custom display name of AC OUT 1 on the card (editor: output display name). |
+| `out2_name` | string | `AC OUT 2` | Custom display name of AC OUT 2 on the card. |
+| `topo` | `serie` \| `parallele` | `serie` | **YAML only (legacy, removed from the editor)**. `parallele` only changes labels (*direct link // · unprotected*); placement and flows are identical. |
 | `kw_threshold` | number (W) | `1000` | Power (in W) from which values are displayed in kW. Free choice: `1` → everything in kW (`800 W` = `0,8 kW`, `1 W` = `0,001 kW`), `100` → kW from 100 W, `10000` → kW from 10 kW (`1,4 kW` stays `1400 W`). Decimals adapt automatically to the threshold (max 6). |
 | `grid` | [power spec](#power-sensor-specification) | — | Grid meter, on AC in 1. `+` import, `−` export. |
 | `generator` | [power spec](#power-sensor-specification) + `input` | — | Generator. On AC in 1 by default, or on AC in 2 with `input: ac_in2`. `+` production. |
 | `micro_in1` | [power spec](#power-sensor-specification) | — | AC-coupled PV (PV inverter, displayed as *Onduleur*) on AC in 1. `+` production. |
 | `micro_out1` | [power spec](#power-sensor-specification) | — | AC-coupled PV (PV inverter) on AC out 1. `+` production. |
 | `micro_out2` | [power spec](#power-sensor-specification) | — | AC-coupled PV (PV inverter) on AC out 2. `+` production. |
-| `house` | [power spec](#power-sensor-specification) + `bus` | — | **House** load. On AC out 1 → protected house; with `bus: ac_in` → non-protected house directly on the grid bus. `+` consumption. |
-| `aux1` | [power spec](#power-sensor-specification) + `bus` | — | **Auxiliary 1**. `bus`: `ac_out1` (default), `ac_out2` or `ac_in`. Accepts a custom `name`. |
-| `aux2` | [power spec](#power-sensor-specification) + `bus` | — | **Auxiliary 2**, same options as `aux1`. |
-| `out1` | list | `[]` | Extra loads on AC out 1 (fill the free auxiliary slots then overflow). |
-| `out2` | list | `[]` | Extra loads on AC out 2 (optional output). |
+| `house` | [power spec](#power-sensor-specification) + `bus` + `metrics` | — | **House** load. Without `bus` → AC OUT 1; `bus: ac_out2` → AC OUT 2; `bus: ac_in` → grid bus. In every case the tile stays under the inverter (MultiPlus width when `metrics` is set, optional `voltage`, `current`, `power`, `frequency`). `+` consumption. |
+| `aux1` | [power spec](#power-sensor-specification) + `bus` + `metrics` | — | **Auxiliary 1**. `bus`: `ac_out1` (default), `ac_out2` or `ac_in`. Accepts a custom `name` and optional `metrics`. |
+| `aux2` | [power spec](#power-sensor-specification) + `bus` + `metrics` | — | **Auxiliary 2**, same options as `aux1`. |
+| `out1` | list | `[]` | Loads on AC OUT 1 (fill the free auxiliary slots then overflow); each item accepts `name`, `metrics`, `under: true`, etc. |
+| `out2` | list | `[]` | Loads on AC OUT 2, same options as `out1`. |
 | `mppt` | object `{ items, total? }` | — | DC MPPT trackers: `items` list (4 max) of `{ name?, entity, invert? }` or entity IDs (`name` default `T1`…`T4`); optional `total` entity overrides the sum for the Total row and DC balance. |
 | `battery` | object `{ items, total? }` | — | Batteries: `items` list (4 max) of `{ name?, entity, soc?, invert?, reverse? }`; optional `total` entity overrides the sum. Default flow: `+` charging, `−` discharging. |
 | `aux_dc` | object `{ items, total? }` | — | DC auxiliary inputs: `items` list (4 max) of `{ name?, entity, invert?, reverse? }` or entity IDs; optional `total` entity overrides the sum. Same sign logic as battery: `+` draws from the DC bus (load / charging), `−` injects into it; `reverse: true` flips the flow only. |
-| `inverter` | object | `{}` | Victron display: `values`, `total`, `nominal`. |
+| `inverter` | object | `{}` | Central inverter block: `title` (default "Central Inverter"), `values`, `row_labels` (default `["P"]` mono / `["L1","L2","L3"]` tri), `total`, `nominal`, `dc` / `ac` / `ac_in` measurements. |
 | `ev` | [power spec](#power-sensor-specification) | — | Legacy "Voiture" (EV) load, kept for backward compatibility (AC out 1, or `bus: ac_in`). |
 
 **Power units (`kw_threshold`)** — by default values below 1000 W are displayed in W (`600 W`) and from 1000 W in kW (`1,4 kW`). Set `kw_threshold` to any positive value in watts to choose the switch point: for example `kw_threshold: 1` displays everything in kW (with enough decimals: `0,8 kW`, `0,001 kW`), `kw_threshold: 10000` keeps watts up to 10 kW (`9999 W`, then `10 kW`).
@@ -317,9 +329,10 @@ Phase display is configured per zone with three top-level options, and can be ov
 
 | Level | Option | Values | Scope |
 |---|---|---|---|
-| Zone default | `system` | `mono` (default) \| `tri` | grid, generator, PV inverter on AC in 1 (`micro_in1`), house/auxiliaries with `bus: ac_in`, AC out 2 (`out2`, `micro_out2`, `aux1`/`aux2` with `bus: ac_out2`) |
-| Zone default | `acout1` | `mono` (default) \| `tri` | house/auxiliaries on AC out 1, PV inverter on AC out 1 (`micro_out1`), `out1` loads |
-| Inverter block | `victron` | `mono` (default) \| `tri` | MultiPlus rows: `P` or `L1/L2/L3` (in `tri`, a single entity is split evenly across the three rows) |
+| Zone default | `system` | `mono` (default) \| `tri` | grid, generator, PV inverter on AC in 1 (`micro_in1`), house, auxiliaries with `bus: ac_in` |
+| Zone default | `acout1` | `mono` (default) \| `tri` | auxiliaries on AC OUT 1, PV inverter on AC OUT 1 (`micro_out1`), `out1` loads |
+| Zone default | `acout2` | follows `system` \| `tri` / `mono` | auxiliaries on AC OUT 2, PV inverter on AC OUT 2 (`micro_out2`), `out2` loads |
+| Inverter block | `victron` | `mono` (default) \| `tri` | Central inverter rows: default `P` or `L1/L2/L3` (customizable with `inverter.row_labels`; in `tri`, a single entity is split evenly across the three rows) |
 | Inverter override | `inverter.phases` | `true` \| `false` | Overrides `victron` |
 | Per entity | `phases` | `true` \| `false` | Any power spec (`grid`, `generator`, `micro_in1`, `micro_out1`, `micro_out2`, `house`, `aux1`, `aux2`, `out1`/`out2` items, `ev`) |
 
@@ -330,8 +343,9 @@ Without a per-entity override:
 
 ```yaml
 system: tri          # AC zones in three-phase by default
-acout1: mono         # AC out 1 side single-phase
-victron: mono        # MultiPlus block: single P row
+acout1: mono         # AC OUT 1 side single-phase
+acout2: tri          # AC OUT 2 side three-phase
+victron: mono        # Central inverter block: one row (default label P, customizable)
 
 grid:                # 3 sensors → L1/L2/L3 + Total
   values: [sensor.grid_l1, sensor.grid_l2, sensor.grid_l3]
@@ -366,18 +380,26 @@ haiku-power-flow-card never recomputes power: it displays the declared sensor va
 
 ### House and auxiliaries (`house`, `aux1`, `aux2`)
 
-- `house` without `bus` → **house (protected)** in the AC OUT 1 zone (slot 1).
-- `house` with `bus: ac_in` → **house** in the under-Victron zone, tapped straight from the AC IN 1 bus (non-protected loads; in parallel topology this is the direct-grid `//` block).
+- `house` without `bus` → house connected to AC OUT 1; the tile stays under the inverter, the flow comes from AC OUT 1.
+- `house` with `bus: ac_out2` → house connected to AC OUT 2 (same tile, flow from AC OUT 2).
+- `house` with `bus: ac_in` → house in the under-Victron zone, tapped straight from the AC IN 1 bus (in parallel topology this is the direct-grid `//` block).
 - `aux1` / `aux2` → **auxiliary 1** / **auxiliary 2** with `bus`:
-  - `ac_out1` (default): AC OUT 1 protected zone (slots 2 and 3);
-  - `ac_out2`: AC OUT 2 optional zone (slots 1 and 2);
-  - `ac_in`: under the Victron with the house (slots 2 and 3).
+  - `ac_out1` (default): AC OUT 1 right column;
+  - `ac_out2`: AC OUT 2 right column;
+  - `ac_in`: under the inverter (with the house).
 - A custom `name` replaces the displayed label (`Workshop`, `Pool`, `Essentials`…).
 
 ```yaml
 house:
   entity: sensor.house_power
-  bus: ac_in              # non-protected house, directly on the grid
+  bus: ac_in              # house directly on the grid bus
+  # Optional electrical measurements (house tile widened to the MultiPlus width)
+  # Single entity (global mode) or 3 entities [L1, L2, L3] (per-phase mode).
+  metrics:
+    voltage: sensor.house_voltage
+    current: sensor.house_current
+    power: sensor.house_power
+    frequency: sensor.house_frequency
 
 aux1:
   name: Essentials
@@ -386,12 +408,63 @@ aux1:
 aux2:
   name: Pool
   entity: sensor.pool_power
-  bus: ac_out2            # optional AC out 2
+  bus: ac_out2            # AC OUT 2
+```
+
+**Optional house measurements** — whatever its connection (`AC OUT 1`, `AC OUT 2` or `AC IN`), a house with `metrics` widens to the central inverter width (232 units) and displays `voltage`, `current`, `power`, `frequency` (all optional; only provided fields are shown; power uses `W`/`kW`, voltage 0 decimals, current and frequency 1 decimal). Two modes, both with the **detail inside the tile and Total at the bottom**:
+
+- **Global** (single entity per field, e.g. `voltage: sensor.house_voltage`) → one detail line `AC  230V · 3,7A · 850W · 50,0Hz`, divider, then **Total** at the bottom.
+- **Per phase** (array of 3 entities `[L1, L2, L3]` per field; at least one field as an array) → each phase row shows its own values: `L1  230V · 2,7A · 620W · 50,0Hz`, `L2 …`, `L3 …`. A scalar field is applied to every phase (useful for a shared voltage or frequency). If `metrics.power` is not an array, each phase keeps its `house.values` power.
+
+```yaml
+house:
+  bus: ac_in
+  values: [sensor.house_l1, sensor.house_l2, sensor.house_l3]
+  total: sensor.house_total
+  metrics:
+    voltage: [sensor.house_l1_voltage, sensor.house_l2_voltage, sensor.house_l3_voltage]
+    current: [sensor.house_l1_current, sensor.house_l2_current, sensor.house_l3_current]
+    power: [sensor.house_l1, sensor.house_l2, sensor.house_l3]
+    frequency: [sensor.house_l1_frequency, sensor.house_l2_frequency, sensor.house_l3_frequency]
+```
+
+**Load under House (`under: true`)** — a load on AC OUT 1 or AC OUT 2 (`aux1`/`aux2` with `bus: ac_out1` or `bus: ac_out2`, or an `out1` / `out2` item) can be placed under House using the same House layout (central inverter width 232 with measurements: single-phase detail row + Total at the bottom → 232×98; per-phase L1/L2/L3 rows + per-phase measurements + Total at the bottom) while staying connected to its output bus. Set `acout_bottom` to the output feeding the house / essential loads for a crossing-free diagram. Available in the editor: **Placement → Under House (House format)** in each AC OUT section; the load's **Connection (bus) → AC OUT 1 / AC OUT 2** selector moves it between outputs while keeping all settings.
+
+```yaml
+out1:
+  - name: Essentials
+    under: true
+    values: [sensor.critical_l1, sensor.critical_l2, sensor.critical_l3]
+    total: sensor.critical_power
+    metrics:
+      voltage: sensor.essentials_voltage
+      current: [sensor.critical_l1_current, sensor.critical_l2_current, sensor.critical_l3_current]
+      power: [sensor.critical_l1, sensor.critical_l2, sensor.critical_l3]
+      frequency: sensor.essentials_frequency
+```
+
+**Measurements on other tiles (essential loads, auxiliaries, `out1` / `out2`)** — `metrics` is accepted on any entity specification (house on AC OUT, `aux1`, `aux2`, items in the `out1` / `out2` lists, etc.). Outside the under-Victron zone, the tile keeps its standard width (142 units) and measurements use a compact layout:
+
+- **three-phase** tile: power on the phase row, then a second line `voltage · current · frequency` (e.g. `L1 150 W` then `230V · 0,7A · 50,0Hz`);
+- **single-phase** tile: two compact lines `voltage · current` then `power · frequency` (e.g. `230V · 0,7A` then `150 W · 50,0Hz`).
+
+```yaml
+aux1:                       # or an out1 / out2 list item
+  name: Essentials
+  bus: ac_out1
+  phases: true              # force L1/L2/L3 display even when acout1: mono
+  values: [sensor.critical_l1, sensor.critical_l2, sensor.critical_l3]
+  total: sensor.critical_power
+  metrics:
+    voltage: sensor.essentials_voltage
+    current: [sensor.critical_l1_current, sensor.critical_l2_current, sensor.critical_l3_current]
+    power: [sensor.critical_l1, sensor.critical_l2, sensor.critical_l3]
+    frequency: sensor.essentials_frequency
 ```
 
 ### AC out lists (`out1` / `out2`)
 
-Legacy lists, still supported: `out1` items fill the free slots of AC OUT 1 (house, auxiliary 1, auxiliary 2, PV inverter) in order, then overflow below; `out2` items do the same for AC OUT 2 (optional):
+Load lists: `out1` items fill the free slots of AC OUT 1 (auxiliary 1, auxiliary 2, PV inverter) in order, then stack directly below the last tile; `out2` items do the same for AC OUT 2:
 
 ```yaml
 out1:
@@ -408,7 +481,7 @@ out2:
     total: sensor.pool_total
 ```
 
-AC OUT 1 loads follow `acout1`; AC OUT 2 loads follow `system`; the PV inverter slots use `micro_out1` / `micro_out2`.
+AC OUT 1 loads follow `acout1`; AC OUT 2 loads follow `acout2` (which defaults to `system`); the PV inverter slots use `micro_out1` / `micro_out2`.
 
 ### MPPT, battery and DC auxiliary (`mppt`, `battery`, `aux_dc`)
 
@@ -459,20 +532,23 @@ The three blocks use the same dictionary format: `items` (required list) and `to
 
 ### Inverter (`inverter`)
 
-Configures the **MultiPlus** block (fixed height, ports at fixed y):
+Configures the **Onduleur** block (fixed height, ports at fixed y):
 
 ```yaml
 inverter:
+  title: MultiPlus                    # optional, default "Central Inverter" (e.g. MultiPlus, Victron…)
+  row_labels: [AC out]                # optional row labels (default [P] mono, [L1, L2, L3] tri)
   values: [sensor.vebus_home_power]   # 1 entity, or 3 entities for a tri Victron
   total: sensor.vebus_total           # optional, defaults to the sum of rows
   nominal: 5                          # optional, kVA per unit
 ```
 
-- `victron: mono` → one `P` row; `victron: tri` → three `L1/L2/L3` rows (three entities or one entity split evenly).
+- `title` overrides the title shown in the block (default "Central Inverter" in English, "Onduleur central" in French); long titles are truncated to 22 characters with `…` and the font size adapts.
+- `victron: mono` → one row (default label `P`, customizable with `row_labels`); `victron: tri` → three rows (default labels `L1/L2/L3`, customizable with `row_labels`).
 - `nominal` is displayed as `1×5 kVA` (mono) or `3×3 kVA` (tri).
 - The bottom line shows the source: `Source: grid (import)`, `grid (export)`, `generator`, `grid (import) + generator`, or `battery` when no grid/generator is declared.
 
-**Optional DC / AC measurements** — `dc`, `ac` and `ac_in` add compact measurement lines inside the MultiPlus block (between `Total` and the source line):
+**Optional DC / AC measurements** — `dc`, `ac` and `ac_in` add compact detail lines inside the central inverter block, above the source line, divider and **Total row at the bottom**:
 
 | Field | Keys | Display |
 |---|---|---|
@@ -543,38 +619,17 @@ Text, card background, node background and borders follow the Home Assistant the
 
 ![Light theme](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-victron-mono-light.png?v=3)
 
-**UI labels**: the card's built-in labels are currently in French (custom `name` values are displayed as provided). The table below maps them to English:
+**UI labels & localization**: built-in labels are in **English by default**; set `lang: fr` to get French labels and number formatting (the editor follows the card language). Custom values (`name`, `out1_name`, `out2_name`, `inverter.title`, `inverter.row_labels`) are displayed as provided.
 
-| Built-in label (French) | English |
-|---|---|
-| Réseau | Grid |
-| Maison | House |
-| Maison protégée | Protected house |
-| Voiture | EV |
-| Auxiliaire 1 / Auxiliaire 2 | Auxiliary 1 / Auxiliary 2 |
-| Auxiliaire DC | DC auxiliary |
-| Onduleur | Inverter (PV inverter) |
-| Groupe | Generator |
-| Batterie | Battery |
-| import / export | import / export |
-| consommation | consumption |
-| charge | load (EV subtitle) |
-| groupe | generator (subtitle) |
-| protégé / non protégé | protected / non-protected |
-| optionnel | optional |
-| Source : … | Source: … |
-| liaison directe // | direct link // |
-| tracker(s) | tracker(s) |
-
-The `house` entity (house load) is therefore displayed as **Maison protégée** (protected house) when placed on AC out 1, and as **Maison** (house) when placed on `bus: ac_in`.
+The `house` entity is always displayed as **House** / **Maison**, whatever its connection (AC OUT 1, AC OUT 2 or AC IN).
 
 ## Examples
 
-All screenshots below are the real rendering of `flowcard.js`, with simulated sensor states (the built-in labels in the screenshots are French; see the table above). The same scenarios can be browsed live in [`docs/gallery.html`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html).
+All screenshots below are the real rendering of `flowcard.js`, with simulated sensor states. The same scenarios can be browsed live in [`docs/gallery.html`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html) (the scenarios added for the symmetric AC OUT 1 / AC OUT 2 layout and complex cases are listed at the end of the gallery). The same scenarios can be browsed live in [`docs/gallery.html`](https://github.com/vincentg37/haiku-power-flow-card/blob/main/docs/gallery.html).
 
 ### 1. PV inverter on AC in, house directly on the grid
 
-The typical Victron layout with AC-coupled PV: PV inverter on AC in 1, house (non-protected) on the grid (`bus: ac_in`), protected loads on AC out 1.
+The typical Victron layout with AC-coupled PV: PV inverter on AC IN 1, house on the grid (`bus: ac_in`), Essentials load on AC OUT 1.
 
 ```yaml
 type: custom:flow-card
@@ -609,7 +664,7 @@ inverter:
 
 ### 2. Evening: battery discharging
 
-Same configuration as example 1. At night the PV inverter is at 0 W; the battery (1.4 kW) supplies the protected loads (300 W) and the house (1.1 kW through AC in), the grid adds 500 W.
+Same configuration as example 1. At night the PV inverter is at 0 W; the battery (1.4 kW) supplies Essentials (300 W) and the house (1.6 kW through AC in), the grid adds 500 W.
 
 ```yaml
 # same config as example 1 — values at night
@@ -620,7 +675,7 @@ Same configuration as example 1. At night the PV inverter is at 0 W; the battery
 
 ### 3. Three-phase grid with a single-phase Victron
 
-A three-phase grid meter and a three-phase house, a single-phase MultiPlus, a PV inverter on AC in, the house on the grid, protected loads on AC out 1, two MPPT trackers and a battery.
+A three-phase grid meter and a three-phase house, a single-phase central inverter, a PV inverter on AC IN, the house on the grid, Essentials on AC OUT 1, two MPPT trackers and a battery.
 
 ```yaml
 type: custom:flow-card
@@ -670,9 +725,9 @@ inverter:
 
 ![Three-phase grid, mono Victron, house on the grid](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/tri-victron-mono.png?v=3)
 
-### 4. Full three-phase system with AC out 2 optional and DC auxiliary
+### 4. Full three-phase system with AC OUT 2 and DC auxiliary
 
-Everything in three-phase: grid, Victron (`victron: tri`), AC out 1 (protected house + auxiliary 1); AC out 2 optional (water heater in the auxiliary 1 slot, auxiliary 2, PV inverter); 3 MPPT trackers; battery; and the DC auxiliary block (DC load). 1.8 kW export.
+Everything in three-phase: grid, central inverter (`victron: tri`), AC OUT 1 (house + auxiliary 1); AC OUT 2 (water heater in the auxiliary 1 slot, auxiliary 2, PV inverter); 3 MPPT trackers; battery; and the DC auxiliary block (DC load). 1.8 kW export.
 
 ```yaml
 type: custom:flow-card
@@ -680,6 +735,7 @@ type: custom:flow-card
 system: tri
 victron: tri
 acout1: tri
+acout2: tri
 topo: serie
 
 grid:
@@ -691,7 +747,7 @@ grid:
 
 micro_in1: sensor.micro_in1_power
 
-house: sensor.house_power            # protected house (AC out 1)
+house: sensor.house_power            # house on AC OUT 1
 
 aux1:
   entity: sensor.aux1_power
@@ -735,7 +791,7 @@ inverter:
 
 ### 5. Parallel topology (`topo: parallele`)
 
-In parallel coupling (`//`), the grid directly feeds the non-protected loads (house, auxiliary 1, auxiliary 2 — under-Victron block), the MultiPlus is a branch on AC IN 1 and feeds AC OUT 1 (protected by the grid).
+In parallel coupling (`//`), the grid directly feeds the grid-side loads (house, auxiliary 1, auxiliary 2 — under-inverter block), the central inverter is a branch on AC IN 1 and feeds AC OUT 1 / AC OUT 2.
 
 ```yaml
 type: custom:flow-card
@@ -752,19 +808,19 @@ micro_in1: sensor.micro_in1_power
 
 house:
   entity: sensor.house_power
-  bus: ac_in                  # non-protected house, fed directly by the grid
+  bus: ac_in                  # house fed directly by the grid
 
 aux1:
   entity: sensor.aux1_power
-  bus: ac_in                  # non-protected auxiliary 1
+  bus: ac_in                  # auxiliary 1 on AC IN
 
 aux2:
   entity: sensor.aux2_power
-  bus: ac_in                  # non-protected auxiliary 2
+  bus: ac_in                  # auxiliary 2 on AC IN
 
 out1:
-  - name: Protected house
-    entity: sensor.critical_power   # AC out 1, protected by the grid
+  - name: Essentials
+    entity: sensor.critical_power   # AC OUT 1
 
 mppt:
   items: [sensor.mppt_t1, sensor.mppt_t2]
@@ -779,11 +835,11 @@ inverter:
   nominal: 3
 ```
 
-![Parallel topology with non-protected direct-grid block](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/parallele.png?v=3)
+![Parallel topology with direct-grid block](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/parallele.png?v=3)
 
 ### 6. Generator on dedicated AC in 2 (off-grid)
 
-No grid: the generator (3 kW) feeds the dedicated AC in 2 input (top left), supplies the protected house and auxiliary 1 on AC out 1, and charges the battery through the MPPT and the Victron.
+No grid: the generator (3 kW) feeds the dedicated AC IN 2 input (top left), supplies the house and auxiliary 1 on AC OUT 1, and charges the battery through the MPPT and the central inverter.
 
 ```yaml
 type: custom:flow-card
@@ -870,7 +926,7 @@ inverter:
 
 ![Off-grid without battery, 3 MPPT trackers](https://raw.githubusercontent.com/vincentg37/haiku-power-flow-card/main/docs/readme/sans-batterie.png?v=3)
 
-### 9. AC out 2 optional with loads and PV inverter
+### 9. AC OUT 2 with loads and PV inverter
 
 Water heater in the auxiliary 1 slot of AC out 2, pool pump in auxiliary 2 and a PV inverter producing on the same output.
 
@@ -973,12 +1029,12 @@ See [Quick start](#quick-start) and the [first screenshot](https://raw.githubuse
 - **Continuous bends** — bus segments and element stubs are merged into a single rounded polyline at the bus extremities when the flow direction agrees (continuous bend), so particles turn corners without breaking.
 - **Particles** — a single overlaid `<canvas>` animates the dots along every `.flow-route` path: 30 px spacing, 14 px fade at both ends, speed between 18 and 80 px/s in logarithmic scale with power. Below 5 W a link is drawn but not animated. Paths are pre-sampled once into a flat `Float32Array` and interpolated each frame, rendered at most at 30 fps, with CSS colors resolved from the active theme (and refreshed on theme change). Animation pauses automatically when the card is off-screen or the tab is hidden, and resumes when visible. Dot positions are stored by path and preserved across `hass` updates, so sensor refreshes do not restart or jump the animation. When only sensor values change, the card patches the existing text values and flow speeds in place (no SVG rebuild, no path resampling); a full rebuild only happens when the structure changes (flow direction, 5 W threshold, entity appearing or disappearing…).
 - **Bus colors** — a bus keeps its own color (grid for AC in 1, house for AC out 1/2, battery for DC, generator for AC in 2); only the branch to an entity uses the entity color.
-- **Under-Victron tap** — loads on `bus: ac_in` (the house / auxiliary on AC in in series, the non-protected direct link `//` in parallel) are tapped straight from the AC IN 1 bus under the Victron block.
+- **Under-Victron tap** — loads on `bus: ac_in` (only the direct link `//` label in parallel; no label in series) are tapped straight from the AC IN 1 bus under the Victron block.
 
 ## Sizing in the dashboard
 
 - The SVG uses a fixed `viewBox="0 0 760 H"` and `width: 100%`: in a standard Home Assistant column (~492–500 px on masonry) the diagram scales to ~0.62; in a full-width section it is drawn close to 1:1.
-- Layout is tuned for a Home Assistant column: compact three-phase boxes (132 units) and fixed slots; the card height is the last visible slot plus 26 units (≈ 440 px for the minimal configuration, ≈ 530 px for the Esvres-like and tri-complet configurations, ≈ 610 px for the parallel example with the full non-protected block).
+- Layout is tuned for a Home Assistant column: compact three-phase boxes (132 units) and fixed slots; the card height is the last visible slot plus 26 units (≈ 440 px for the minimal configuration, ≈ 530 px for the Esvres-like and tri-complet configurations, ≈ 610 px for the parallel example with the full grid-side block).
 - `getCardSize()` returns `8`; in **Sections** views the card requests 12 columns (`min_columns: 6`).
 - Card labels and numbers use French formatting (`1,4 kW`, `−600 W`).
 
@@ -990,7 +1046,7 @@ See [Quick start](#quick-start) and the [first screenshot](https://raw.githubuse
 - The card does not compute or balance power: it displays the sensors you declare. The only derived values are the phase split of a single sensor on a three-phase zone, a missing `total` (sum of phases) and the sum of rows (`inverter.values`, multiple batteries).
 - Fixed master slots: the layout is designed for up to 4 MPPT trackers, 4 batteries, 4 DC auxiliary inputs, 1 source per AC IN slot and 2 auxiliaries per AC zone; extra `out1` / `out2` items overflow below the master.
 - UI labels are currently in French (see the [UI labels](#colors-theming-and-ui-labels) table for the English translation).
-- Parallel topology (`topo: parallele`) is a schematic: AC OUT 1 is protected by the grid, the non-protected loads are drawn under the Victron with the direct `//` link to the grid bus.
+- Parallel topology (`topo: parallele`) is a schematic: the grid-side loads are drawn under the inverter with the direct `//` link to the grid bus.
 
 ## Development and tests
 
@@ -1004,7 +1060,7 @@ python3 -m http.server 8000
 Then open:
 
 - <http://localhost:8000/tests/integration-test.html> — Home Assistant integration test page: a fake `hass` object feeds `flow-card` and the assertions check the rendered Shadow DOM / SVG (fixed master layout, masking without shifting, slot order AC OUT 2 above AC OUT 1 and AC IN 2 above AC IN 1, DC auxiliary, multiple batteries, legacy `ev` / `out1` / `out2`, parallel link, unavailable entity, `hass` updates…).
-- <http://localhost:8000/tests/integration-test.html#editor> — visual editor tests (also available through the **Éditeur visuel** button): section rendering and auto-collapse, block on/off switches, single / three-phase sensor specs, inverter, DC lists (4 max), unknown keys preservation, `config-changed` events and config echo.
+- <http://localhost:8000/tests/integration-test.html#editor> — visual editor tests (also available through the **Éditeur visuel** button): section rendering and all sections collapsed by default on open, block on/off switches, single / three-phase sensor specs, inverter, DC lists (4 max), unknown keys preservation, `config-changed` events and config echo.
 - <http://localhost:8000/docs/gallery.html> — the gallery: every example of this README rendered live by the real card. Add `?shot=<example-id>` to display a single card at 780 px for screenshots (the PNG files in `docs/readme/` are generated this way).
 
 ## Files

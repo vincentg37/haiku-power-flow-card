@@ -296,6 +296,12 @@
 
       function runTests(sc) {
         checks = [];
+        // Les tests historiques vérifient le rendu français : on force lang: fr
+        // par défaut sur la carte de test ; le test i18n dédié vérifie l'anglais par défaut.
+        if (!card._rawSetConfig) {
+          card._rawSetConfig = card.setConfig.bind(card);
+          card.setConfig = (cfg) => card._rawSetConfig({ ...cfg, lang: cfg.lang !== undefined ? cfg.lang : 'fr' });
+        }
         applyScene(sc);
         checkNoOverlaps();
         const html = () => card.shadowRoot.innerHTML;
@@ -312,10 +318,24 @@
         check('SVG rendu dans la carte', html().includes('<svg viewBox="0 0 760'));
         check('titre affiché (show_header)', html().includes('Mon installation'));
         check('particules présentes (canvas)', !!card.shadowRoot.querySelector('canvas') && card._particles.routes.length > 0 && !!card._particles.ctx);
+        {
+          const svgHead = card.shadowRoot.querySelector('svg');
+          const invT = svgHead.querySelector('.inv-title');
+          const invC = svgHead.querySelector('.inv-cfg');
+          const invG = Array.from(svgHead.querySelectorAll('g')).find((g) => g.querySelector('use[href="#i-inverter"]'));
+          check('alignement en-têtes : onduleur icône x+10 (16px), titre x+32 comme les tuiles',
+            !!invT && invT.getAttribute('x') === '276' && !!invC && invC.getAttribute('x') === '276'
+            && !!invG && invG.getAttribute('transform') === 'translate(254,207)'
+            && !!invG.querySelector('svg.icon') && invG.querySelector('svg.icon').getAttribute('width') === '16');
+          const invRow = svgHead.querySelector('.inv-row-label');
+          check('alignement lignes onduleur : L1/L2/L3 (ou P) à x+10 (254)', !!invRow && invRow.getAttribute('x') === '254');
+          const monoValLeft = Array.from(svgHead.querySelectorAll('text.box-value')).filter((t) => t.getAttribute('x') === '16' || t.getAttribute('x') === '616');
+          check('alignement tuiles mono : valeur principale à x+10 comme les lignes des autres tuiles', monoValLeft.length > 0);
+        }
 
         if (sc.id === 'mono-serie') {
           check('entités : Réseau / Maison / Voiture', ['Réseau', 'Maison', 'Voiture'].every((t) => html().includes(t)));
-          check('libellé Maison protégée (AC out 1)', html().includes('Maison protégée'));
+          check('libellé Maison sans notion protégée', html().includes('>Maison<') && !html().includes('Maison protégée'));
           check('blocs MPPT et Batterie', html().includes('>MPPT<') && html().includes('>Batterie<'));
           check('batterie unique : ligne B1 + Total', html().includes('>B1<') && (html().match(/>Total</g) || []).length >= 3);
           check('total MPPT par addition si pas d\'entité total (2,7 kW)', html().includes('2,7 kW'));
@@ -335,35 +355,46 @@
 
           // placement adaptatif (v0.3)
           const xs = topXs();
-          check('placement : MPPT + Batterie centrés sur l’axe du MultiPlus (sans Aux DC)', xs.length === 2 && xs[0] === 220 && xs[1] === 368, xs.join(','));
-          check('placement : sources centrées sur le MultiPlus (micro 250, réseau 350)', textY('Onduleur') === 237 && textY('Réseau') === 337);
-          check('placement : AC OUT 1 remonté (Maison protégée 336)', textY('Maison protégée') === 336);
+          check('placement : MPPT + Batterie centrés sur l’axe du MultiPlus (sans Aux DC)', xs.length === 2 && xs[0] === 221 && xs[1] === 367, xs.join(','));
+          check('placement : sources centrées sur le MultiPlus (micro 245, réseau 329)', textY('Onduleur') === 245 && textY('Réseau') === 329);
+          check('placement : Maison protégée sous l’Onduleur (448), flux AC OUT 1', textY('Maison') === 448);
           card.setConfig({ grid: 'sensor.grid_power', house: 'sensor.house_power' });
           card.hass = makeHass();
-          check('placement : source unique centrée sur l’axe (réseau 287)', textY('Réseau') === 287 && textY('Maison protégée') === 336);
+          check('placement : source unique centrée sur l’axe (réseau 287)', textY('Réseau') === 287 && textY('Maison') === 448);
           card.setConfig({ micro_in1: 'sensor.micro_in1_power', generator: 'sensor.generator_power' });
           card.hass = makeHass();
-          check('placement : 2 sources centrées (micro 250, groupe 350)', textY('Onduleur') === 237 && textY('Générateur') === 337);
+          check('placement : 2 sources centrées (micro 245, groupe 329)', textY('Onduleur') === 245 && textY('Générateur') === 329);
           card.setConfig({ aux1: { name: 'Essentials', entity: 'sensor.critical_power' } });
           card.hass = makeHass();
-          check('placement : charge AC OUT 1 unique (Essentials 336)', textY('Essentials') === 336);
+          check('placement : charge essentielle unique centrée sur le port AC OUT 1 (titre 325)', textY('Essentials') === 325);
+          const straightPaths = Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'));
+          check('placement : charge essentielle unique → flux horizontal droit sans virage (y=338)',
+            straightPaths.some((d) => d.includes('M476,338 L520,338'))
+            && straightPaths.some((d) => d.includes('M520,338 L606,338')));
           card.setConfig({ out2: ['sensor.boiler_power'] });
           card.hass = makeHass();
-          check('placement : AC OUT 2 seul → première position (195)', textY('Charge 1') === 182);
+          check('placement : AC OUT 2 seul → première position (180)', textY('Charge 1') === 180);
           card.setConfig({ house: { entity: 'sensor.house_power', bus: 'ac_in' }, aux2: { entity: 'sensor.pool_power', bus: 'ac_in' } });
           card.hass = makeHass();
-          check('placement : sous-Victron compact (Maison 457, Aux 2 557)', textY('Maison') === 444 && textY('Auxiliaire 2') === 544);
+          check('placement : sous-Victron compact (Maison 448, Aux 2 532)', textY('Maison') === 448 && textY('Auxiliaire 2') === 532);
+          const acInBadge = Array.from(card.shadowRoot.querySelectorAll('text')).find((el) => /maison \/ auxiliaire sur AC in|house \/ auxiliary on AC in/.test(el.textContent));
+          check('libellé maison / auxiliaire sur AC in supprimé (plus affiché sous l’Onduleur)', !acInBadge);
           applyScene(sc);
         }
 
         if (sc.id === 'mono-parallele') {
           check('liaison directe // présente', html().includes('liaison directe'));
-          check('badge réseau protégé', html().includes('réseau protégé'));
+          check('pas de badge protégé sur les sorties AC', !html().includes('réseau protégé'));
         }
 
         if (sc.id === 'tri' || sc.id === 'tri-victron-mono' || sc.id === 'tri-parallele') {
           check('phases L1/L2/L3 présentes', ['>L1<', '>L2<', '>L3<'].every((t) => html().includes(t)));
-          check('bloc AC out 2 non protégé', html().includes('>AC out 2<') && html().includes('Chauffe-eau'));
+          const phaseLabelXs = Array.from(card.shadowRoot.querySelectorAll('text.box-sub'))
+            .filter((t) => ['L1', 'L2', 'L3'].includes(t.textContent.trim()))
+            .map((t) => t.getAttribute('x'));
+          check('alignement phases : labels L1/L2/L3 à x+10 comme les lignes MPPT/Batterie',
+            phaseLabelXs.length >= 3 && phaseLabelXs.every((x) => x === '16' || x === '616'));
+          check('bloc AC OUT 2 sans notion protégée', html().includes('>AC OUT 2<') && html().includes('Chauffe-eau'));
           check('Réseau en tri (L1/L2/L3 + Total)', (html().match(/>Total</g) || []).length >= 2);
           check('Onduleur PV affiché « Onduleur » sans répartition artificielle',
             html().includes('>Onduleur<') && !html().includes('µ-onduleur') && !html().includes('333 W'));
@@ -396,27 +427,47 @@
           check('totaux batteries / Aux DC surchargés (900 W / 150 W)', html().includes('>900 W<') && html().includes('>150 W<'));
           check('Auxiliaire 1 sur AC in + Piscine sur AC out 2', html().includes('Auxiliaire 1') && html().includes('Piscine'));
           check('liaison directe // en parallèle', html().includes('liaison directe'));
-          check('badge réseau protégé', html().includes('réseau protégé'));
-          check('AC OUT 2 au-dessus d’AC OUT 1', yOf('AC out 2') < yOf('AC OUT 1'));
+          check('pas de badge protégé sur les sorties AC', !html().includes('réseau protégé'));
+          check('AC OUT 2 au-dessus d’AC OUT 1', yOf('AC OUT 2') < yOf('AC OUT 1'));
           check('AC IN 2 au-dessus d’AC IN 1', yOf('AC IN 2') < yOf('AC IN 1'));
           // AC OUT 1 empilé sous AC OUT 2 : pas de superposition
-          const yOut1 = yOf('Maison protégée');
+          const yOut1 = yOf('Maison');
           const yOut2Max = Math.max(yOf('Piscine') || 0, yOf('Chauffe-eau') || 0);
           check('AC OUT 1 sous AC OUT 2 (pas de superposition)', yOut1 !== null && yOut1 > yOut2Max);
           card.setConfig({ ...MASTER, aux_dc: { items: [] } });
           card.hass = makeHass();
           const xs2 = topXs();
-          check('placement : sans Aux DC → MPPT + Batterie centrés (220, 368)', xs2.length === 2 && xs2[0] === 220 && xs2[1] === 368, xs2.join(','));
+          check('placement : sans Aux DC → MPPT + Batterie centrés (221, 367)', xs2.length === 2 && xs2[0] === 221 && xs2[1] === 367, xs2.join(','));
           applyScene(sc);
           const xs3 = topXs();
-          check('placement : 3 blocs DC centrés sur l’axe (146, 294, 442)', xs3.length === 3 && xs3[0] === 146 && xs3[1] === 294 && xs3[2] === 442, xs3.join(','));
-          check('placement : AC OUT 2 espacé (Chauffe-eau 195, Piscine 289)', textY('Chauffe-eau') === 182 && textY('Piscine') === 276);
+          check('placement : 3 blocs DC centrés sur l’axe (148, 294, 440)', xs3.length === 3 && xs3[0] === 148 && xs3[1] === 294 && xs3[2] === 440, xs3.join(','));
+          {
+            const topIconTransforms = Array.from(card.shadowRoot.querySelectorAll('svg g > svg.icon'))
+              .map((ic) => ic.parentElement.getAttribute('transform'))
+              .filter((tr) => tr && tr.endsWith(',20)'));
+            check('alignement en-têtes : icônes des blocs DC à x+10 (158, 304, 450)',
+              topIconTransforms.length === 3
+              && topIconTransforms.includes('translate(158,20)')
+              && topIconTransforms.includes('translate(304,20)')
+              && topIconTransforms.includes('translate(450,20)'));
+          }
+          check('placement : AC OUT 2 espacé (Chauffe-eau 180, Piscine 264)', textY('Chauffe-eau') === 180 && textY('Piscine') === 264);
           card.setConfig({ ...MASTER, house: null });
           card.hass = makeHass();
-          check('placement : sous-Victron sans Maison → Auxiliaire 1 seul (457)', textY('Auxiliaire 1') === 444);
+          check('placement : sous-Victron sans Maison → Auxiliaire 1 seul (448)', textY('Auxiliaire 1') === 448);
           applyScene(sc);
           check('mesures DC dans le bloc Victron', html().includes('>DC<') && html().includes('49,1V') && html().includes('−10,8A') && html().includes('−530W'));
           check('mesures AC out / AC in (V, A, W, Hz)', html().includes('>AC out<') && html().includes('>AC in<') && html().includes('228V') && html().includes('0,9A') && html().includes('200W') && html().includes('50,0Hz') && html().includes('−300W'));
+          const invRect2 = card.shadowRoot.querySelector('rect.inv');
+          const invBottom2 = Number(invRect2.getAttribute('y')) + Number(invRect2.getAttribute('height'));
+          const invTotalText = card.shadowRoot.querySelector('text.inv-total-value');
+          const invDetailYs = Array.from(card.shadowRoot.querySelectorAll('text.inv-row-value, text.inv-source'))
+            .filter((el) => !el.classList.contains('inv-total-value'))
+            .map((el) => Number(el.getAttribute('y')));
+          const invTotalY = Number(invTotalText.getAttribute('y'));
+          check('Central Inverter : détail (phases, mesures, source) au-dessus, Total en bas du bloc',
+            invDetailYs.length >= 4 && invTotalY > Math.max(...invDetailYs)
+            && invTotalY >= invBottom2 - 28);
         }
 
         // phases : true force la répartition par phase d'une entité unique
@@ -464,6 +515,420 @@
           card.shadowRoot.querySelector('svg') !== svgBeforeStruct);
         applyScene(sc);
 
+        // Maison élargie (largeur MultiPlus) + mesures optionnelles tension / courant / puissance / fréquence
+        card.setConfig({
+          ...sc.config,
+          system: 'tri',
+          house: {
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+            total: 'sensor.house_power',
+            bus: 'ac_in',
+            metrics: {
+              voltage: 'sensor.inv_ac_v',
+              current: 'sensor.inv_ac_i',
+              power: 'sensor.inv_ac_p',
+              frequency: 'sensor.inv_ac_f',
+            },
+          },
+        });
+        card.hass = makeHass();
+        const invRect = card.shadowRoot.querySelector('rect.inv');
+        const wideHouse = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .find((r) => r.getAttribute('width') === invRect.getAttribute('width') && r.getAttribute('x') === invRect.getAttribute('x'));
+        check('Maison métriques : bloc élargi à la largeur du MultiPlus (232)',
+          !!wideHouse && wideHouse.getAttribute('width') === '232' && wideHouse.getAttribute('x') === '244' && wideHouse.getAttribute('height') === '160');
+        check('Maison métriques : ligne AC (tension · courant · puissance · fréquence)',
+          card.shadowRoot.innerHTML.includes('228V · 0,9A · 200W · 50,0Hz'));
+        if (wideHouse) {
+          const cy = Number(wideHouse.getAttribute('y')) + Number(wideHouse.getAttribute('height')) / 2;
+          const baseDs = Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'));
+          check('Maison élargie : raccord sur le bord gauche (x=244)',
+            baseDs.some((d) => d.includes(`M190,${cy} L244,${cy}`)) || baseDs.some((d) => d.includes(`M244,${cy} L190,${cy}`)));
+          check('Maison élargie : sous le MultiPlus, sans chevauchement',
+            Number(wideHouse.getAttribute('y')) >= Number(invRect.getAttribute('y')) + Number(invRect.getAttribute('height')));
+        } else {
+          check('Maison élargie : raccord sur le bord gauche (x=244)', false);
+          check('Maison élargie : sous le MultiPlus, sans chevauchement', false);
+        }
+
+        // Titre du bloc onduleur : « Onduleur » par défaut, personnalisable
+        const invTitleDefault = card.shadowRoot.querySelector('svg .inv-title');
+        check('onduleur central : titre par défaut « Onduleur central »', !!invTitleDefault && invTitleDefault.textContent === 'Onduleur central');
+        card.setConfig({ ...sc.config, inverter: { ...(sc.config.inverter || {}), title: 'Mon onduleur' } });
+        card.hass = makeHass();
+        const invTitleCustom = card.shadowRoot.querySelector('svg .inv-title');
+        check('onduleur : titre personnalisé (inverter.title)', !!invTitleCustom && invTitleCustom.textContent === 'Mon onduleur');
+        card.setConfig({ ...sc.config, system: 'mono', victron: 'mono', inverter: { ...(sc.config.inverter || {}), values: ['sensor.inverter_power'], row_labels: ['Sortie'] } });
+        card.hass = makeHass();
+        const customRowLabel = card.shadowRoot.querySelector('svg .inv-row-label');
+        check('onduleur central : libellé de ligne P personnalisable (inverter.row_labels)',
+          !!customRowLabel && customRowLabel.textContent === 'Sortie');
+        card.setConfig({ ...sc.config, system: 'mono', victron: 'mono', inverter: { ...(sc.config.inverter || {}), values: ['sensor.inverter_power'] } });
+        card.hass = makeHass();
+        check('onduleur central : libellé par défaut P restauré sans row_labels',
+          card.shadowRoot.querySelector('svg .inv-row-label')?.textContent === 'P');
+        applyScene(sc);
+
+        // Maison : mesures par phase (tableau de 3 entités par champ)
+        card.setConfig({
+          ...sc.config,
+          system: 'tri',
+          house: {
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+            total: 'sensor.house_power',
+            bus: 'ac_in',
+            metrics: {
+              voltage: ['sensor.inv_ac_v', 'sensor.inv_ac_v', 'sensor.inv_ac_v'],
+              current: ['sensor.inv_ac_i', 'sensor.inv_ac_i', 'sensor.inv_ac_i'],
+              power: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+              frequency: ['sensor.inv_ac_f', 'sensor.inv_ac_f', 'sensor.inv_ac_f'],
+            },
+          },
+        });
+        card.hass = makeHass();
+        const phaseHouse = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .find((r) => r.getAttribute('width') === '232' && r.getAttribute('x') === '244');
+        const htmlPhase = card.shadowRoot.innerHTML;
+        check('Maison par phase : bloc élargi 232 sans ligne globale supplémentaire',
+          !!phaseHouse && phaseHouse.getAttribute('height') === '132' && !htmlPhase.includes('>AC<'));
+        check('Maison par phase : valeurs L1 / L2 / L3 (tension · courant · puissance · fréquence)',
+          htmlPhase.includes('228V · 0,9A · 1,2kW · 50,0Hz')
+          && htmlPhase.includes('228V · 0,9A · 1,1kW · 50,0Hz')
+          && htmlPhase.includes('228V · 0,9A · 900W · 50,0Hz'));
+        const housePhaseLabels = Array.from(card.shadowRoot.querySelectorAll('text.box-sub'))
+          .filter((t) => ['L1', 'L2', 'L3'].includes(t.textContent.trim()) && t.getAttribute('x') === '254');
+        check('Maison par phase : labels L1/L2/L3 à x+10', housePhaseLabels.length === 3);
+
+        // Charge essentielle (out1) : tuile étroite, mesures par phase compactes (2 lignes par phase)
+        card.setConfig({
+          system: 'tri', acout1: 'tri', topo: 'serie',
+          out1: [{
+            name: 'Essentielles',
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+            total: 'sensor.house_power',
+            metrics: {
+              voltage: ['sensor.inv_ac_v', 'sensor.inv_ac_v', 'sensor.inv_ac_v'],
+              current: ['sensor.inv_ac_i', 'sensor.inv_ac_i', 'sensor.inv_ac_i'],
+              power: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+              frequency: ['sensor.inv_ac_f', 'sensor.inv_ac_f', 'sensor.inv_ac_f'],
+            },
+          }],
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const essBox = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .find((r) => r.getAttribute('width') === '142' && r.getAttribute('height') === '166');
+        const htmlEss = card.shadowRoot.innerHTML;
+        check('Essentielles par phase : tuile étroite 142 × 166 (2 lignes par phase)',
+          !!essBox && essBox.getAttribute('x') === '606');
+        check('Essentielles par phase : puissances + lignes V·A·Hz',
+          htmlEss.includes('Essentielles')
+          && htmlEss.includes('1,2 kW') && htmlEss.includes('1,1 kW') && htmlEss.includes('900 W')
+          && (htmlEss.match(/228V · 0,9A · 50,0Hz/g) || []).length === 3);
+        const essLabels = Array.from(card.shadowRoot.querySelectorAll('text.box-sub'))
+          .filter((t) => ['L1', 'L2', 'L3'].includes(t.textContent.trim()) && t.getAttribute('x') === '616');
+        check('Essentielles par phase : labels L1/L2/L3 à x+10', essLabels.length === 3);
+
+        // Charge essentielle monophasée : mesures compactes sur 2 lignes
+        card.setConfig({
+          system: 'mono', acout1: 'mono',
+          aux1: {
+            name: 'Essentielles', entity: 'sensor.house_power',
+            metrics: { voltage: 'sensor.inv_ac_v', current: 'sensor.inv_ac_i', power: 'sensor.house_power', frequency: 'sensor.inv_ac_f' },
+          },
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const essMonoBox = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .find((r) => r.getAttribute('width') === '142' && r.getAttribute('height') === '112');
+        const htmlEssMono = card.shadowRoot.innerHTML;
+        check('Essentielles mono : tuile 142 × 112 + 2 lignes de mesures compactes',
+          !!essMonoBox && htmlEssMono.includes('228V · 0,9A') && htmlEssMono.includes('1,4kW · 50,0Hz'));
+
+        // Essentielle sous Maison (tuile large 232) : détail dans la tuile, Total en bas comme la Maison
+        card.setConfig({
+          system: 'mono', acout1: 'mono',
+          out1: [{
+            name: 'Essentielles', under: true, entity: 'sensor.house_power',
+            metrics: { voltage: 'sensor.inv_ac_v', current: 'sensor.inv_ac_i', power: 'sensor.house_power', frequency: 'sensor.inv_ac_f' },
+          }],
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const essWideBox = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .find((r) => r.getAttribute('width') === '232' && r.getAttribute('x') === '244');
+        const essWideTexts = Array.from(card.shadowRoot.querySelectorAll('text')).map((el) => ({
+          t: el.textContent.trim(), y: Number(el.getAttribute('y')), x: Number(el.getAttribute('x')),
+        }));
+        const essTop = essWideBox ? Number(essWideBox.getAttribute('y')) : -1;
+        const essDetail = essWideTexts.find((el) => el.t === 'AC' && el.y === essTop + 55);
+        const essTotal = essWideTexts.find((el) => el.t === 'Total' && el.y === essTop + 88);
+        const essTotalVal = essWideTexts.find((el) => el.t === '1,4 kW' && el.y === essTop + 88 && el.x > 400);
+        check('Essentielle sous Maison : tuile large 232×98, détail en haut et Total en bas (format Maison)',
+          !!essWideBox && essWideBox.getAttribute('height') === '98'
+          && !!essDetail && !!essTotal && !!essTotalVal
+          && !essWideTexts.some((el) => el.t === '1,4 kW' && el.y === essTop + 57));
+
+        // AC OUT 1 : aux1 + aux2 (tuiles vides) + charge out1 → empilée juste sous aux2, sans dérive
+        card.setConfig({
+          system: 'mono', acout1: 'mono',
+          aux1: {}, aux2: {},
+          out1: [{ name: 'Essentielles', entity: 'sensor.house_power' }],
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const outBoxes = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .filter((r) => r.getAttribute('x') === '606')
+          .map((r) => ({ y: Number(r.getAttribute('y')), h: Number(r.getAttribute('height')) }))
+          .sort((a, b) => a.y - b.y);
+        check('AC OUT 1 : débordement out1 empilé sous aux2 (écart 14, pas de dérive)',
+          outBoxes.length === 3 && outBoxes[0].y === 314 && outBoxes[1].y === 398 && outBoxes[2].y === 482
+          && outBoxes[2].y - (outBoxes[1].y + outBoxes[1].h) === 14);
+
+        // Maison protégée (AC OUT 1) : la tuile reste sous l'Onduleur, le flux vient d'AC OUT 1
+        card.setConfig({
+          system: 'mono', acout1: 'mono',
+          house: {
+            entity: 'sensor.house_power',
+            metrics: { voltage: 'sensor.inv_ac_v', current: 'sensor.inv_ac_i', power: 'sensor.house_power', frequency: 'sensor.inv_ac_f' },
+          },
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const protHouse = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .find((r) => r.getAttribute('width') === '232' && r.getAttribute('x') === '244');
+        const htmlProt = card.shadowRoot.innerHTML;
+        const protPaths = Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'));
+        check('Maison protégée : tuile large conservée sous l’Onduleur (232, x=244, y=426)',
+          !!protHouse && protHouse.getAttribute('width') === '232' && protHouse.getAttribute('x') === '244'
+          && protHouse.getAttribute('y') === '426' && protHouse.getAttribute('height') === '98' && htmlProt.includes('>Maison<'));
+        check('Maison protégée : flux depuis AC OUT 1 (bus x=520 → bord droit 476)',
+          protPaths.some((d) => d.includes('M520,475 L476,475'))
+          && !protPaths.some((d) => d.includes('M190,475 L244,475'))
+          && htmlProt.includes('AC OUT 1') && !htmlProt.includes('>protégé<'));
+
+        // Maison protégée en système tri (même si acout1 mono) : garde l'affichage par phase + mesures par phase
+        card.setConfig({
+          system: 'tri', acout1: 'mono',
+          house: {
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+            total: 'sensor.house_power',
+            metrics: {
+              voltage: ['sensor.inv_ac_v', 'sensor.inv_ac_v', 'sensor.inv_ac_v'],
+              current: ['sensor.inv_ac_i', 'sensor.inv_ac_i', 'sensor.inv_ac_i'],
+              power: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+              frequency: ['sensor.inv_ac_f', 'sensor.inv_ac_f', 'sensor.inv_ac_f'],
+            },
+          },
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const protTri = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .find((r) => r.getAttribute('width') === '232' && r.getAttribute('x') === '244');
+        const htmlProtTri = card.shadowRoot.innerHTML;
+        check('Maison protégée (system tri, acout1 mono) : phases L1/L2/L3 + mesures par phase comme sur AC IN',
+          !!protTri && protTri.getAttribute('height') === '132'
+          && htmlProtTri.includes('228V · 0,9A · 1,2kW · 50,0Hz')
+          && htmlProtTri.includes('228V · 0,9A · 1,1kW · 50,0Hz')
+          && htmlProtTri.includes('228V · 0,9A · 900W · 50,0Hz'));
+
+        // Charge AC OUT 1 `under: true` : placée sous Maison au format Maison (large 232, phases + mesures)
+        const houseMetricsPhase = {
+          voltage: ['sensor.inv_ac_v', 'sensor.inv_ac_v', 'sensor.inv_ac_v'],
+          current: ['sensor.inv_ac_i', 'sensor.inv_ac_i', 'sensor.inv_ac_i'],
+          power: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'],
+          frequency: ['sensor.inv_ac_f', 'sensor.inv_ac_f', 'sensor.inv_ac_f'],
+        };
+        card.setConfig({
+          system: 'tri', acout1: 'tri',
+          house: {
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], total: 'sensor.house_power',
+            bus: 'ac_in', metrics: houseMetricsPhase,
+          },
+          out1: [{
+            name: 'Essentielles', phases: true, under: true,
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], total: 'sensor.critical_power',
+            metrics: houseMetricsPhase,
+          }],
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const underBoxes = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .filter((r) => r.getAttribute('width') === '232' && r.getAttribute('x') === '244')
+          .map((r) => ({ y: Number(r.getAttribute('y')), h: Number(r.getAttribute('height')) }))
+          .sort((a, b) => a.y - b.y);
+        const htmlUnder = card.shadowRoot.innerHTML;
+        const underPaths = Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'));
+        const underTexts = Array.from(card.shadowRoot.querySelectorAll('text.box-title')).map((t) => t.textContent);
+        check('under:true : Maison + Essentielles empilées sous l’Onduleur, format Maison 232×132 (écart 14)',
+          underBoxes.length === 2 && underBoxes[0].y === 426 && underBoxes[1].y === 572
+          && underBoxes[0].h === 132 && underBoxes[1].h === 132
+          && underTexts.includes('Essentielles')
+          && (htmlUnder.match(/228V · 0,9A · 1,2kW · 50,0Hz/g) || []).length >= 2);
+        check('under:true : flux AC OUT 1 vers Essentielles sous Maison (bus 520 → 476)',
+          underPaths.some((d) => d.includes('M520,638 L476,638'))
+          && !Array.from(card.shadowRoot.querySelectorAll('rect.box')).some((r) => r.getAttribute('x') === '606'));
+
+        // Même chose avec Maison protégée + autres charges AC OUT 1/2 (configuration complète)
+        card.setConfig({
+          system: 'tri', acout1: 'tri',
+          house: {
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], total: 'sensor.house_power',
+            metrics: houseMetricsPhase,
+          },
+          aux1: {
+            name: 'Essentielles', bus: 'ac_out1', under: true,
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], total: 'sensor.critical_power',
+            metrics: houseMetricsPhase,
+          },
+          aux2: { name: 'Piscine', bus: 'ac_out2', entity: 'sensor.pool_power' },
+          out1: [{ name: 'Atelier', entity: 'sensor.ev_power' }],
+          out2: [{ name: 'Charge AC2', entity: 'sensor.boiler_power' }],
+          ev: { entity: 'sensor.ev_power' },
+          micro_out1: 'sensor.micro_out1_power', micro_out2: 'sensor.micro_out2_power',
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const comboUnder = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .filter((r) => r.getAttribute('width') === '232' && r.getAttribute('x') === '244')
+          .map((r) => ({ y: Number(r.getAttribute('y')), h: Number(r.getAttribute('height')) }))
+          .sort((a, b) => a.y - b.y);
+        const comboPaths = Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'));
+        const comboRightTitles = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .filter((r) => r.getAttribute('x') === '606')
+          .map((r) => {
+            const y = +r.getAttribute('y');
+            const tt = Array.from(card.shadowRoot.querySelectorAll('text.box-title')).find((t) => Math.abs(+t.getAttribute('x') - 638) < 2 && +t.getAttribute('y') > y && +t.getAttribute('y') < y + +r.getAttribute('height'));
+            return tt && tt.textContent;
+          });
+        check('under:true + Maison protégée : Essentielles reste sous Maison (pas dans la colonne droite)',
+          comboUnder.length === 2 && comboUnder[0].y === 426 && comboUnder[1].y === 572
+          && !comboRightTitles.includes('Essentielles')
+          && comboPaths.some((d) => d.includes('M520,638 L476,638')));
+
+        // Même configuration avec le choix utilisateur : sortie du bas = AC OUT 2.
+        card.setConfig({
+          system: 'tri', acout1: 'tri', acout_bottom: 'out2',
+          house: {
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], total: 'sensor.house_power',
+            bus: 'ac_out2', metrics: houseMetricsPhase,
+          },
+          aux1: {
+            name: 'Essentielles', bus: 'ac_out2', under: true,
+            values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], total: 'sensor.critical_power',
+            metrics: houseMetricsPhase,
+          },
+          aux2: { name: 'Piscine', bus: 'ac_out2', entity: 'sensor.pool_power' },
+          out1: [{ name: 'Atelier', entity: 'sensor.ev_power' }],
+          out2: [{ name: 'Charge AC2', entity: 'sensor.boiler_power' }],
+          ev: { entity: 'sensor.ev_power' },
+          micro_out1: 'sensor.micro_out1_power', micro_out2: 'sensor.micro_out2_power',
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        card.hass = makeHass();
+        const comboOut2Under = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .filter((r) => r.getAttribute('width') === '232' && r.getAttribute('x') === '244')
+          .map((r) => ({ y: Number(r.getAttribute('y')), h: Number(r.getAttribute('height')) }))
+          .sort((a, b) => a.y - b.y);
+        const comboOut2Paths = Array.from(card.shadowRoot.querySelectorAll('.flow-base')).map((p) => p.getAttribute('d'));
+        const comboOut2RightTitles = Array.from(card.shadowRoot.querySelectorAll('rect.box'))
+          .filter((r) => r.getAttribute('x') === '606')
+          .map((r) => {
+            const y = +r.getAttribute('y');
+            const tt = Array.from(card.shadowRoot.querySelectorAll('text.box-title')).find((t) => Math.abs(+t.getAttribute('x') - 638) < 2 && +t.getAttribute('y') > y && +t.getAttribute('y') < y + +r.getAttribute('height'));
+            return tt && tt.textContent;
+          });
+        const comboOut2LabelY = (txt) => {
+          const el = Array.from(card.shadowRoot.querySelectorAll('text')).find((x) => x.textContent.trim() === txt);
+          return el ? Number(el.getAttribute('y')) : null;
+        };
+        check('acout_bottom: out2 → AC OUT 2 en bas, Maison + Essentielles sous Maison sur le bus du bas (520 → 476)',
+          comboOut2Under.length === 2 && comboOut2Under[0].y === 426 && comboOut2Under[1].y === 572
+          && !comboOut2RightTitles.includes('Essentielles')
+          && comboOut2Paths.some((d) => d.includes('M520,638 L476,638'))
+          && comboOut2Paths.some((d) => d.includes('M520,492 L476,492')));
+        check('acout_bottom: out2 → AC OUT 1 en haut (x=562), AC OUT 2 en bas (x=520), aucun croisement',
+          textY('Atelier') < textY('Charge AC2') && textY('Piscine') > textY('Atelier')
+          && comboOut2LabelY('AC OUT 1') < comboOut2LabelY('AC OUT 2')
+          && !comboOut2Paths.some((d) => d.includes('A5,5'))
+          && card.shadowRoot.querySelector('svg').getAttribute('viewBox').startsWith('0 0 760 '));
+        applyScene(sc);
+
+        // i18n : anglais par défaut (sans lang), français avec lang: fr
+        const i18nCfg = {
+          grid: 'sensor.grid_power',
+          house: {
+            entity: 'sensor.house_power', bus: 'ac_in',
+            metrics: { voltage: 'sensor.inv_ac_v', current: 'sensor.inv_ac_i', power: 'sensor.house_power', frequency: 'sensor.inv_ac_f' },
+          },
+          mppt: { items: ['sensor.mppt_t1'] },
+          battery: { items: [{ entity: 'sensor.battery_power', soc: 'sensor.battery_soc' }] },
+          inverter: { values: ['sensor.inv_ac_p'] },
+        };
+        card._rawSetConfig(i18nCfg);
+        card.hass = makeHass();
+        const enHtml = card.shadowRoot.innerHTML;
+        const enInvTitle = card.shadowRoot.querySelector('svg .inv-title')?.textContent;
+        check('i18n : anglais par défaut (carte)',
+          enInvTitle === 'Central Inverter'
+          && enHtml.includes('>Grid<') && enHtml.includes('>House<') && enHtml.includes('>Battery<')
+          && enHtml.includes('Source: Grid (export)') && enHtml.includes('1.4 kW') && enHtml.includes('-1.8 kW')
+          && enHtml.includes('228V · 0.9A · 1.4kW · 50.0Hz') && enHtml.includes('SOC 78%')
+          && !enHtml.includes('>Réseau<') && !enHtml.includes('>Maison<'));
+        card._rawSetConfig({ ...i18nCfg, lang: 'fr' });
+        card.hass = makeHass();
+        const frHtml = card.shadowRoot.innerHTML;
+        check('i18n : français avec lang: fr (carte)',
+          card.shadowRoot.querySelector('svg .inv-title')?.textContent === 'Onduleur central'
+          && frHtml.includes('>Réseau<') && frHtml.includes('>Maison<') && frHtml.includes('>Batterie<')
+          && frHtml.includes('Source : Réseau (export)') && frHtml.includes('1,4 kW') && frHtml.includes('−1,8 kW')
+          && frHtml.includes('228V · 0,9A · 1,4kW · 50,0Hz') && frHtml.includes('SOC 78 %'));
+
+        // Options d'affichage des libellés AC IN / AC OUT et des valeurs nettes
+        const visCfg = {
+          lang: 'fr',
+          grid: 'sensor.grid_power',
+          generator: { entity: 'sensor.generator_power', input: 'ac_in2' },
+          house: { entity: 'sensor.house_power', bus: 'ac_in' },
+          aux1: { name: 'Essentielles', entity: 'sensor.critical_power' },
+          micro_out2: 'sensor.micro_out2_power',
+          inverter: { values: ['sensor.inv_ac_p'] },
+        };
+        card._rawSetConfig(visCfg);
+        card.hass = makeHass();
+        const visAll = card.shadowRoot.innerHTML;
+        check('options affichage : libellés AC IN/OUT et valeurs nettes visibles par défaut',
+          visAll.includes('>AC IN 1<') && visAll.includes('>AC IN 2<')
+          && visAll.includes('>AC OUT 1<') && visAll.includes('>AC OUT 2<')
+          && !visAll.includes('>protégé<') && !visAll.includes('>optionnel<')
+          && (visAll.match(/class="net-label"/g) || []).length >= 4);
+        card._rawSetConfig({ ...visCfg, show_bus_labels: false });
+        card.hass = makeHass();
+        const visNoLabels = card.shadowRoot.innerHTML;
+        check('options affichage : show_bus_labels false masque libellés et badges AC (valeurs nettes conservées)',
+          !visNoLabels.includes('>AC IN 1<') && !visNoLabels.includes('>AC IN 2<')
+          && !visNoLabels.includes('>AC OUT 1<') && !visNoLabels.includes('>AC OUT 2<')
+          && (visNoLabels.match(/class="net-label"/g) || []).length >= 4);
+        card._rawSetConfig({ ...visCfg, show_net_values: false });
+        card.hass = makeHass();
+        const visNoValues = card.shadowRoot.innerHTML;
+        check('options affichage : show_net_values false masque les valeurs nettes (libellés conservés)',
+          visNoValues.includes('>AC IN 1<') && visNoValues.includes('>AC OUT 1<')
+          && (visNoValues.match(/class="net-label"/g) || []).length === 0);
+        card._rawSetConfig({ ...visCfg, show_bus_labels: false, show_net_values: false });
+        card.hass = makeHass();
+        const visNone = card.shadowRoot.innerHTML;
+        check('options affichage : les deux options false masquent libellés et valeurs nettes',
+          !visNone.includes('>AC IN 1<') && !visNone.includes('>AC OUT 1<')
+          && (visNone.match(/class="net-label"/g) || []).length === 0);
+        card._rawSetConfig({ ...visCfg, out1_name: 'Essentielles', out2_name: 'Piscine' });
+        card.hass = makeHass();
+        const visNamed = card.shadowRoot.innerHTML;
+        check('noms personnalisés des sorties AC OUT 1 / 2 affichés sur la carte',
+          visNamed.includes('>Essentielles<') && visNamed.includes('>Piscine<')
+          && !visNamed.includes('>AC OUT 1<') && !visNamed.includes('>AC OUT 2<'));
+        applyScene(sc);
+
         flush();
         yamlEl.textContent = toYaml(sc.config);
         statesEl.textContent = JSON.stringify(makeHass().states, null, 2);
@@ -498,6 +963,9 @@
         const editor = document.createElement('flow-card-editor');
         editorHost.replaceChildren(editor);
         editor.hass = makeHass();
+        const rawEditorSetConfig = editor.setConfig.bind(editor);
+        editor._rawSetConfig = rawEditorSetConfig;
+        editor.setConfig = (cfg) => rawEditorSetConfig({ ...cfg, lang: cfg.lang !== undefined ? cfg.lang : 'fr' });
         const events = [];
         editor.addEventListener('config-changed', (e) => events.push(e.detail.config));
         const last = () => events[events.length - 1] || {};
@@ -508,16 +976,43 @@
         const clickSeg = (seg, text) => Array.from(seg.querySelectorAll('.seg-btn')).find((b) => b.textContent.includes(text)).click();
 
         editor.setConfig({ type: 'custom:flow-card' });
-        check('éditeur : 7 sections, Général ouvert, autres repliées',
-          sr().querySelectorAll('.section').length === 7
-          && !sectionByTitle('Général').classList.contains('collapsed')
-          && sectionByTitle('Réseau & AC IN').classList.contains('collapsed')
-          && sectionByTitle('Maison & AC OUT 1').classList.contains('collapsed')
-          && sectionByTitle('Énergie DC').classList.contains('collapsed')
-          && sectionByTitle('MultiPlus').classList.contains('collapsed'));
+        check('éditeur : 9 sections, toutes repliées à l’ouverture (AC OUT 1 et AC OUT 2 séparées)',
+          sr().querySelectorAll('.section').length === 9
+          && Array.from(sr().querySelectorAll('.section')).every((sec) => sec.classList.contains('collapsed')));
 
         sectionByTitle('Réseau & AC IN').querySelector('.sec-head').click();
         check('éditeur : clic sur l’en-tête déplie la section', !sectionByTitle('Réseau & AC IN').classList.contains('collapsed'));
+        sectionByTitle('Général').querySelector('.sec-head').click();
+
+        const acoutField = Array.from(sr().querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Côté AC OUT 1'));
+        clickSeg(acoutField.querySelector('.seg'), 'Tri');
+        check('éditeur : Côté AC OUT 1 → acout1: tri dans la configuration émise', last().acout1 === 'tri');
+        clickSeg(acoutField.querySelector('.seg'), 'Mono');
+        check('éditeur : Côté AC OUT 1 → mono (clé acout1 retirée)', last().acout1 === undefined);
+
+        const bottomField = Array.from(sr().querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Sortie AC OUT du bas'));
+        clickSeg(bottomField.querySelector('.seg'), 'AC OUT 2');
+        check('éditeur : sortie AC OUT du bas → acout_bottom: out2', last().acout_bottom === 'out2');
+        clickSeg(bottomField.querySelector('.seg'), 'AC OUT 1');
+        check('éditeur : sortie AC OUT du bas → AC OUT 1 (clé retirée)', last().acout_bottom === undefined);
+
+        const acout2Field = Array.from(sr().querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Côté AC OUT 2'));
+        clickSeg(acout2Field.querySelector('.seg'), 'Tri');
+        check('éditeur : Côté AC OUT 2 → acout2: tri', last().acout2 === 'tri');
+        clickSeg(acout2Field.querySelector('.seg'), 'Mono');
+        check('éditeur : Côté AC OUT 2 → mono (clé retirée, suit le système)', last().acout2 === undefined);
+
+        const fieldByLabel = (prefix) => Array.from(sr().querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith(prefix));
+        const busSw = fieldByLabel('Libellés des bus AC').querySelector('input[type=checkbox]');
+        busSw.checked = false; busSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : show_bus_labels false émis', last().show_bus_labels === false);
+        busSw.checked = true; busSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : show_bus_labels true → clé retirée (défaut)', last().show_bus_labels === undefined);
+        const netSw = fieldByLabel('Valeurs nettes des bus AC').querySelector('input[type=checkbox]');
+        netSw.checked = false; netSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : show_net_values false émis', last().show_net_values === false);
+        netSw.checked = true; netSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : show_net_values true → clé retirée (défaut)', last().show_net_values === undefined);
 
         let gridBlock = blockByTitle('Réseau');
         const gridSw = gridBlock.querySelector('.block-head .switch input');
@@ -540,11 +1035,17 @@
         check('éditeur : phases false', last().grid.phases === false && last().grid.invert === true);
 
         clickSeg(blockByTitle('Réseau').querySelector('.spec .seg'), 'Triphasé');
-        check('éditeur : passage en triphasé → entrée unique retirée', last().grid === undefined);
+        check('éditeur : passage en triphasé → entrée unique retirée mais bloc conservé (tuile vide)',
+          !!last().grid && typeof last().grid === 'object' && !last().grid.entity && !last().grid.values);
         let triInputs = Array.from(blockByTitle('Réseau').querySelectorAll('.spec input.inp'));
+        const triStack = blockByTitle('Réseau').querySelector('.spec .phase-stack');
+        check('éditeur : entités L1/L2/L3 empilées en vertical',
+          !!triStack && getComputedStyle(triStack).flexDirection === 'column'
+          && triInputs[1].getBoundingClientRect().top > triInputs[0].getBoundingClientRect().bottom - 1
+          && triInputs[2].getBoundingClientRect().top > triInputs[1].getBoundingClientRect().bottom - 1);
         setInput(triInputs[0], 'sensor.grid_l1');
         setInput(triInputs[1], 'sensor.grid_l2');
-        check('éditeur : tri incomplet → pas de clé', last().grid === undefined);
+        check('éditeur : tri incomplet → bloc conservé sans valeurs', !!last().grid && typeof last().grid === 'object' && last().grid.values === undefined);
         setInput(triInputs[2], 'sensor.grid_l3');
         check('éditeur : tri complet → values + options conservées', last().grid && last().grid.values && last().grid.values.join() === 'sensor.grid_l1,sensor.grid_l2,sensor.grid_l3' && last().grid.phases === false && last().grid.invert === true);
         setInput(blockByTitle('Réseau').querySelectorAll('.spec input.inp')[3], 'sensor.grid_total');
@@ -556,11 +1057,17 @@
           battery: { items: [{ name: 'B1', entity: 'sensor.battery_power', soc: 'sensor.battery_soc', reverse: true }] },
           inverter: { values: ['sensor.v_l1', 'sensor.v_l2', 'sensor.v_l3'], nominal: 5, phases: true, dc: { voltage: 'sensor.inv_dc_v' } },
         });
-        check('éditeur : sections ouvertes selon le contenu',
-          !sectionByTitle('Énergie DC').classList.contains('collapsed')
-          && !sectionByTitle('MultiPlus').classList.contains('collapsed')
-          && sectionByTitle('Maison & AC OUT 1').classList.contains('collapsed'));
+        check('éditeur : sections repliées par défaut même avec du contenu (DC, Onduleur, Maison, AC OUT 1)',
+          sectionByTitle('Énergie DC').classList.contains('collapsed')
+          && sectionByTitle('Onduleur central').classList.contains('collapsed')
+          && sectionByTitle('Maison').classList.contains('collapsed')
+          && sectionByTitle('AC OUT 1').classList.contains('collapsed'));
+        sectionByTitle('Énergie DC').querySelector('.sec-head').click();
+        sectionByTitle('Onduleur central').querySelector('.sec-head').click();
 
+        const dcItemStack = blockByTitle('MPPT').querySelector('.item .phase-stack');
+        check('éditeur : paramètres tracker (nom + entité) empilés en vertical',
+          !!dcItemStack && getComputedStyle(dcItemStack).flexDirection === 'column');
         blockByTitle('MPPT').querySelector('.add-btn').click();
         check('éditeur : ajout d’un tracker vide (sans entité)', blockByTitle('MPPT').querySelectorAll('.item').length === 3 && last().mppt === undefined);
         setInput(blockByTitle('MPPT').querySelectorAll('.item')[2].querySelector('input.inp[placeholder="sensor.…"]'), 'sensor.mppt_t3');
@@ -579,21 +1086,237 @@
         batHeadSw.checked = false; batHeadSw.dispatchEvent(new Event('change', { bubbles: true }));
         check('éditeur : désactivation batterie → clé retirée', last().battery === undefined);
 
-        const invSec = sectionByTitle('MultiPlus');
+        const invSec = sectionByTitle('Onduleur central');
+        const titleField = Array.from(invSec.querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Titre affiché'));
+        setInput(titleField.querySelector('input.inp'), 'Mon onduleur');
+        check('éditeur : titre onduleur personnalisé (inverter.title)', last().inverter.title === 'Mon onduleur');
+        setInput(titleField.querySelector('input.inp'), '');
+        check('éditeur : titre onduleur vide → valeur par défaut', last().inverter && last().inverter.title === undefined);
         setInput(invSec.querySelector('input[type=number]'), '7.5');
         check('éditeur : nominal 7,5 kVA', last().inverter.nominal === 7.5);
+        const rowLabelField = Array.from(invSec.querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Libellé'));
+        setInput(rowLabelField.querySelector('input.inp'), 'AC out');
+        check('éditeur : libellé de ligne onduleur → inverter.row_labels', Array.isArray(last().inverter.row_labels) && last().inverter.row_labels[0] === 'AC out');
+        setInput(rowLabelField.querySelector('input.inp'), '');
+        check('éditeur : libellé de ligne vidé → row_labels retiré', last().inverter.row_labels === undefined);
         clickSeg(Array.from(invSec.querySelectorAll('.seg')).find((g) => g.textContent.includes('selon victron')), 'Mono');
         check('éditeur : inverter.phases → false', last().inverter.phases === false);
         clickSeg(Array.from(invSec.querySelectorAll('.seg')).find((g) => g.textContent.includes('1 entité')), '1 entité');
-        check('éditeur : onduleur 1 entité → values retirées, mesures conservées', last().inverter.values === undefined && last().inverter.dc.voltage === 'sensor.inv_dc_v' && last().inverter.nominal === 7.5);
-        setInput(sectionByTitle('MultiPlus').querySelector('.spec input.inp'), 'sensor.v_total');
+        check('éditeur : onduleur 3 entités → 1 entité conserve la 1re entité + mesures',
+          Array.isArray(last().inverter.values) && last().inverter.values.length === 1 && last().inverter.values[0] === 'sensor.v_l1'
+          && last().inverter.dc.voltage === 'sensor.inv_dc_v' && last().inverter.nominal === 7.5);
+        setInput(sectionByTitle('Onduleur central').querySelector('.spec input.inp'), 'sensor.v_total');
         check('éditeur : onduleur 1 entité → values [entity]', last().inverter.values && last().inverter.values.length === 1 && last().inverter.values[0] === 'sensor.v_total');
+
+        // Maison : mesures électriques optionnelles (bloc élargi)
+        editor.setConfig({ type: 'custom:flow-card', house: { entity: 'sensor.house_power', bus: 'ac_in' } });
+        check('éditeur : sections Maison et AC OUT 1 séparées (toutes deux repliées par défaut)',
+          sectionByTitle('Maison').classList.contains('collapsed') && sectionByTitle('AC OUT 1').classList.contains('collapsed'));
+        sectionByTitle('Maison').querySelector('.sec-head').click();
+        const metricsDetails = blockByTitle('Maison').querySelector('details.details');
+        check('éditeur : mesures Maison présentes', !!metricsDetails && metricsDetails.querySelector('summary').textContent.includes('Mesures électriques Maison'));
+        const metricInputs = Array.from(metricsDetails.querySelectorAll('input.inp'));
+        setInput(metricInputs[0], 'sensor.inv_ac_v');
+        check('éditeur : Maison metrics → house.metrics.voltage', !!(last().house && last().house.metrics && last().house.metrics.voltage === 'sensor.inv_ac_v'));
+        setInput(metricInputs[1], 'sensor.inv_ac_i');
+        check('éditeur : Maison metrics → courant conservé avec tension', last().house.metrics.voltage === 'sensor.inv_ac_v' && last().house.metrics.current === 'sensor.inv_ac_i');
+        setInput(metricInputs[0], '');
+        check('éditeur : Maison metrics → retrait tension', last().house.metrics && last().house.metrics.voltage === undefined && last().house.metrics.current === 'sensor.inv_ac_i');
+
+        // Maison : mesures par phase dans l'éditeur
+        editor.setConfig({ type: 'custom:flow-card', house: { entity: 'sensor.house_power', bus: 'ac_in', metrics: { voltage: 'sensor.inv_ac_v' } } });
+        const phaseDetails = blockByTitle('Maison').querySelector('details.details');
+        clickSeg(phaseDetails.querySelector('.mini-field .seg'), 'Par phase');
+        check('éditeur : mode par phase → house.metrics.voltage en tableau de 3',
+          Array.isArray(last().house && last().house.metrics && last().house.metrics.voltage)
+          && last().house.metrics.voltage.length === 3 && last().house.metrics.voltage.every((v) => v === 'sensor.inv_ac_v'));
+        const metricPhaseStack = phaseDetails.querySelector('.phase-stack');
+        check('éditeur : mesures Maison par phase empilées en vertical',
+          !!metricPhaseStack && getComputedStyle(metricPhaseStack).flexDirection === 'column');
+        const metricPhaseList = phaseDetails.querySelector('.metrics-phase-list');
+        check('éditeur : champs de mesures Maison empilés en vertical (Tension / Courant / Puissance / Fréquence)',
+          !!metricPhaseList && getComputedStyle(metricPhaseList).flexDirection === 'column');
+        const phaseInputs = Array.from(phaseDetails.querySelectorAll('input.inp'));
+        setInput(phaseInputs[1], 'sensor.inv_ac_v2');
+        check('éditeur : mode par phase → L2 modifiée',
+          last().house.metrics.voltage[0] === 'sensor.inv_ac_v' && last().house.metrics.voltage[1] === 'sensor.inv_ac_v2' && last().house.metrics.voltage[2] === 'sensor.inv_ac_v');
+        clickSeg(phaseDetails.querySelector('.mini-field .seg'), 'Globales');
+        check('éditeur : retour mode global → entité unique',
+          last().house.metrics && last().house.metrics.voltage === 'sensor.inv_ac_v');
+
+        // Charge essentielle (out1) : mesures éditables
+        editor.setConfig({ type: 'custom:flow-card', aux1: { entity: 'sensor.aux1_power' }, out1: [{ name: 'Essentielles', entity: 'sensor.house_power' }] });
+        check('éditeur : AC OUT 1 repliée par défaut, état Maison conservé',
+          sectionByTitle('AC OUT 1').classList.contains('collapsed') && !sectionByTitle('Maison').classList.contains('collapsed'));
+        sectionByTitle('AC OUT 1').querySelector('.sec-head').click();
+        const outBlock = blockByTitle('Charges AC OUT 1 (out1)');
+        const outMetrics = outBlock.querySelector('.item details.details');
+        check('éditeur : mesures électriques sur charge out1',
+          !!outMetrics && outMetrics.querySelector('summary').textContent.includes('Mesures électriques'));
+        const outMetricInputs = Array.from(outMetrics.querySelectorAll('input.inp'));
+        setInput(outMetricInputs[0], 'sensor.inv_ac_v');
+        check('éditeur : out1 metrics → metrics.voltage',
+          !!(last().out1 && last().out1[0].metrics && last().out1[0].metrics.voltage === 'sensor.inv_ac_v'));
+        clickSeg(outMetrics.querySelector('.mini-field .seg'), 'Par phase');
+        check('éditeur : out1 metrics par phase → tableau de 3',
+          Array.isArray(last().out1[0].metrics.voltage) && last().out1[0].metrics.voltage.length === 3 && last().out1[0].metrics.voltage[0] === 'sensor.inv_ac_v');
+        check('éditeur : mesures présentes sur Auxiliaire 1', !!blockByTitle('Auxiliaire 1').querySelector('details.details'));
+
+        // Option under (sous Maison, format Maison) sur aux1 et sur une charge out1
+        const auxUnderField = Array.from(blockByTitle('Auxiliaire 1').querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '') === 'Placement');
+        const auxUnderSw = auxUnderField.querySelector('input[type=checkbox]');
+        auxUnderSw.checked = true; auxUnderSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : Auxiliaire 1 → under: true émis', !!(last().aux1 && last().aux1.under === true));
+        auxUnderSw.checked = false; auxUnderSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : Auxiliaire 1 → under retiré', !!(last().aux1 && last().aux1.under === undefined));
+        const outUnderField = Array.from(outBlock.querySelectorAll('.item .field')).find((f) => (f.querySelector('.lbl')?.textContent || '') === 'Placement');
+        const outUnderSw = outUnderField.querySelector('input[type=checkbox]');
+        outUnderSw.checked = true; outUnderSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : charge out1 → under: true émis', !!(last().out1 && last().out1[0].under === true));
+        outUnderSw.checked = false; outUnderSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : charge out1 → under retiré', !!(last().out1 && last().out1[0].under === undefined));
+
+        // Choix AC OUT 1 / AC OUT 2 directement sur une charge (ex. charge essentielle)
+        const busField = Array.from(outBlock.querySelectorAll('.item .field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Raccordement (bus)'));
+        clickSeg(busField.querySelector('.seg'), 'AC OUT 2');
+        check('éditeur : charge essentielle → choix AC OUT 2 déplace la charge de out1 vers out2',
+          last().out1 === undefined && Array.isArray(last().out2) && last().out2.length === 1
+          && last().out2[0].name === 'Essentielles' && last().out2[0].entity === 'sensor.house_power'
+          && blockByTitle('Charges AC OUT 2 (out2)').querySelectorAll('.item').length === 1);
+
+        // Option under sur une charge de la section AC OUT 2 (out2)
+        editor.setConfig({ type: 'custom:flow-card', out2: [{ name: 'Essentielles', entity: 'sensor.house_power' }] });
+        const out2SecEd = sectionByTitle('AC OUT 2');
+        if (out2SecEd.classList.contains('collapsed')) out2SecEd.querySelector('.sec-head').click();
+        const out2BlockEd = blockByTitle('Charges AC OUT 2 (out2)');
+        const out2UnderField = Array.from(out2BlockEd.querySelectorAll('.item .field')).find((f) => (f.querySelector('.lbl')?.textContent || '') === 'Placement');
+        const out2UnderSw = out2UnderField.querySelector('input[type=checkbox]');
+        out2UnderSw.checked = true; out2UnderSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : charge out2 → under: true émis', !!(last().out2 && last().out2[0].under === true));
+        out2UnderSw.checked = false; out2UnderSw.dispatchEvent(new Event('change', { bubbles: true }));
+        check('éditeur : charge out2 → under retiré', !!(last().out2 && last().out2[0].under === undefined));
+
+        // AC OUT 1 et AC OUT 2 : mêmes champs de configuration + nom personnalisable
+        editor.setConfig({ type: 'custom:flow-card', lang: 'fr' });
+        const secOut1 = sectionByTitle('AC OUT 1');
+        const secOut2 = sectionByTitle('AC OUT 2');
+        const labelsIn = (sec) => Array.from(sec.querySelectorAll('.field .lbl')).map((l) => l.textContent);
+        const l1 = labelsIn(secOut1), l2 = labelsIn(secOut2);
+        check('éditeur : AC OUT 1 et AC OUT 2 ont la même structure de configuration',
+          l1.some((x) => x.startsWith('Nom affiché de la sortie'))
+          && l2.some((x) => x.startsWith('Nom affiché de la sortie'))
+          && !!blockByTitle('Onduleur PV (AC OUT 1)') && !!blockByTitle('Onduleur PV (AC OUT 2)')
+          && !!blockByTitle('Charges AC OUT 1 (out1)') && !!blockByTitle('Charges AC OUT 2 (out2)'));
+        const nameIn1 = Array.from(secOut1.querySelectorAll('input.inp')).find((i) => i.placeholder === 'AC OUT 1');
+        setInput(nameIn1, 'Essentielles');
+        check('éditeur : nom personnalisé AC OUT 1 → out1_name', last().out1_name === 'Essentielles');
+        setInput(nameIn1, '');
+        check('éditeur : nom AC OUT 1 vidé → out1_name retiré', last().out1_name === undefined);
+        const nameIn2 = Array.from(secOut2.querySelectorAll('input.inp')).find((i) => i.placeholder === 'AC OUT 2');
+        setInput(nameIn2, 'Piscine');
+        check('éditeur : nom personnalisé AC OUT 2 → out2_name', last().out2_name === 'Piscine');
+
+        // Maison peut se raccorder à AC OUT 1, AC OUT 2 ou AC IN
+        editor.setConfig({ type: 'custom:flow-card', lang: 'fr', house: { entity: 'sensor.house_power' } });
+        const houseSec = sectionByTitle('Maison');
+        if (houseSec.classList.contains('collapsed')) houseSec.querySelector('.sec-head').click();
+        const houseBusField = Array.from(houseSec.querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Raccordement (bus)'));
+        clickSeg(houseBusField.querySelector('.seg'), 'AC OUT 2');
+        check('éditeur : Maison → bus AC OUT 2', last().house && last().house.bus === 'ac_out2');
+        clickSeg(houseBusField.querySelector('.seg'), 'AC IN');
+        check('éditeur : Maison → bus AC IN', last().house && last().house.bus === 'ac_in');
 
         const before = sr().querySelector('.editor');
         editor.setConfig(last());
         check('éditeur : écho setConfig sans reconstruction', sr().querySelector('.editor') === before);
         editor.setConfig({ type: 'custom:flow-card', title: 'Autre' });
         check('éditeur : changement externe → reconstruction', sr().querySelector('.editor') !== before && sr().querySelector('input.inp').value === 'Autre');
+
+        // Bascule Mono/Tri (entité unique ↔ 3 phases) : conservation des valeurs saisies
+        editor.setConfig({ type: 'custom:flow-card', lang: 'fr', house: { values: ['sensor.inv_ac_v', 'sensor.inv_ac_v2', 'sensor.inv_ac_v3'] } });
+        const houseBlock2 = blockByTitle('Maison');
+        clickSeg(houseBlock2.querySelector('.spec .seg'), 'Entité unique');
+        check('éditeur : Triphasé → Entité unique conserve la 1re entité saisie',
+          last().house === 'sensor.inv_ac_v');
+        clickSeg(houseBlock2.querySelector('.spec .seg'), 'Triphasé');
+        check('éditeur : retour Triphasé restaure les 3 entités L1/L2/L3',
+          !!last().house && Array.isArray(last().house.values)
+          && last().house.values.join() === 'sensor.inv_ac_v,sensor.inv_ac_v2,sensor.inv_ac_v3');
+
+        // Bloc sélectionné sans entité : la tuile vide doit rester affichée
+        editor.setConfig({ type: 'custom:flow-card', lang: 'fr' });
+        const houseSw = blockByTitle('Maison').querySelector('.block-head .switch input');
+        houseSw.checked = true; houseSw.dispatchEvent(new Event('change', { bubbles: true }));
+        const houseBlock3 = blockByTitle('Maison');
+        clickSeg(houseBlock3.querySelector('.spec .seg'), 'Triphasé');
+        check('éditeur : bloc Maison sélectionné sans entité reste présent dans la configuration',
+          !!last().house && typeof last().house === 'object');
+        card.setConfig(last());
+        card.hass = makeHass();
+        check('éditeur : bloc sélectionné sans entité → tuile vide « — » affichée',
+          Array.from(card.shadowRoot.querySelectorAll('text')).some((t) => t.textContent.trim() === '—'));
+
+        // Mesures : bascule Globales ↔ Par phase conserve les deux jeux de valeurs
+        editor.setConfig({
+          type: 'custom:flow-card', lang: 'fr',
+          house: { entity: 'sensor.house_power', metrics: { voltage: 'sensor.v1', current: 'sensor.i1' } },
+        });
+        const mDetails = blockByTitle('Maison').querySelector('details.details');
+        clickSeg(mDetails.querySelector('.mini-field .seg'), 'Par phase');
+        const mInputs = Array.from(blockByTitle('Maison').querySelectorAll('details.details input.inp'));
+        setInput(mInputs[1], 'sensor.v2');
+        setInput(mInputs[2], 'sensor.v3');
+        clickSeg(blockByTitle('Maison').querySelector('details.details .mini-field .seg'), 'Globales');
+        check('éditeur : mesures Par phase → Globales conserve l’entité globale',
+          last().house.metrics && last().house.metrics.voltage === 'sensor.v1');
+        clickSeg(blockByTitle('Maison').querySelector('details.details .mini-field .seg'), 'Par phase');
+        check('éditeur : retour mesures Par phase restaure L1/L2/L3',
+          last().house.metrics && Array.isArray(last().house.metrics.voltage)
+          && last().house.metrics.voltage.join() === 'sensor.v1,sensor.v2,sensor.v3');
+        editor.setConfig({ type: 'custom:flow-card', lang: 'fr', house: {} });
+        const topoField = Array.from(sr().querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '').startsWith('Topologie'));
+        check('éditeur : paramètre Topologie retiré de Général', !topoField);
+
+        // i18n éditeur : anglais par défaut, bascule français / anglais
+        const edEn = document.createElement('flow-card-editor');
+        editorHost.appendChild(edEn);
+        edEn.hass = makeHass();
+        const evEn = [];
+        edEn.addEventListener('config-changed', (e) => evEn.push(e.detail.config));
+        edEn.setConfig({
+          type: 'custom:flow-card',
+          grid: 'sensor.grid_power',
+          house: { entity: 'sensor.house_power' },
+          out1: [{ name: 'E', entity: 'sensor.house_power' }],
+          inverter: { values: ['sensor.inv_ac_p'] },
+        });
+        const secTitlesEn = Array.from(edEn.shadowRoot.querySelectorAll('.sec-title')).map((s) => s.textContent);
+        check('i18n : éditeur en anglais par défaut',
+          secTitlesEn.includes('General') && secTitlesEn.includes('Grid & AC IN')
+          && secTitlesEn.includes('House') && secTitlesEn.includes('AC OUT 1')
+          && secTitlesEn.includes('AC OUT 2') && secTitlesEn.includes('Auxiliary loads')
+          && secTitlesEn.includes('Central Inverter') && secTitlesEn.includes('Advanced')
+          && !secTitlesEn.some((t) => /Général|Réseau|Maison|Onduleur|Avancé/.test(t))
+          && edEn.shadowRoot.textContent.includes('Card language')
+          && edEn.shadowRoot.textContent.includes('Bottom AC OUT'));
+        check('i18n : nouvelle instance éditeur → toutes les sections repliées',
+          Array.from(edEn.shadowRoot.querySelectorAll('.section')).every((sec) => sec.classList.contains('collapsed')));
+        const langFieldEn = Array.from(edEn.shadowRoot.querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '') === 'Card language');
+        clickSeg(langFieldEn.querySelector('.seg'), 'Français');
+        const secTitlesFr = Array.from(edEn.shadowRoot.querySelectorAll('.sec-title')).map((s) => s.textContent);
+        check('i18n : bascule éditeur en français → lang: fr + libellés français',
+          evEn.length > 0 && evEn[evEn.length - 1].lang === 'fr'
+          && secTitlesFr.includes('Général') && secTitlesFr.includes('Réseau & AC IN')
+          && secTitlesFr.includes('Maison') && secTitlesFr.includes('Onduleur central')
+          && secTitlesFr.includes('AC OUT 1') && secTitlesFr.includes('AC OUT 2')
+          && secTitlesFr.includes('Auxiliaires'));
+        const langFieldFr = Array.from(edEn.shadowRoot.querySelectorAll('.field')).find((f) => (f.querySelector('.lbl')?.textContent || '') === 'Langue de la carte');
+        clickSeg(langFieldFr.querySelector('.seg'), 'English');
+        check('i18n : retour éditeur en anglais → clé lang retirée',
+          evEn.length > 0 && evEn[evEn.length - 1].lang === undefined
+          && Array.from(edEn.shadowRoot.querySelectorAll('.sec-title')).some((s) => s.textContent === 'General'));
+        edEn.remove();
+
 
         flush();
       }

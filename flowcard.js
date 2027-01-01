@@ -19,10 +19,20 @@ const ICONS = {
   grid: 'i-grid', generator: 'i-generator', pv: 'i-pv', battery: 'i-battery',
   house: 'i-house', ev: 'i-ev', load: 'i-load', mppt: 'i-mppt', inverter: 'i-inverter',
 };
+// Libellés de sous-titre par type d'entité : [anglais, français].
 const SUBS = {
-  grid: 'import / export', generator: 'groupe', pv: 'PV',
-  house: 'consommation', ev: 'charge', load: 'consommation',
+  grid: ['import / export', 'import / export'],
+  generator: ['generator', 'groupe'],
+  pv: ['PV', 'PV'],
+  house: ['consumption', 'consommation'],
+  ev: ['load', 'charge'],
+  load: ['consumption', 'consommation'],
 };
+const cardLang = (value) => (value === 'fr' ? 'fr' : 'en');
+const TX = (lang, en, fr) => (lang === 'fr' ? fr : en);
+const numLocale = (lang) => (lang === 'fr' ? 'fr-FR' : 'en-US');
+const fmtLocaleNumber = (value, opts, lang) =>
+  Number(value).toLocaleString(numLocale(lang), opts).replace('-', lang === 'fr' ? '−' : '-');
 // Disposition compacte (760 unités de large) : dans une colonne HA (~740 px)
 // l'échelle reste ~1:1 et les textes restent lisibles.
 const L = {
@@ -33,8 +43,8 @@ const L = {
   canvasW: 760,
 };
 const VICTRON = {
-  mono: { tag: 'mono', rows: ['P'] },
-  tri: { tag: 'triphasé', rows: ['L1', 'L2', 'L3'] },
+  mono: { tag: ['mono', 'mono'], rows: ['P'] },
+  tri: { tag: ['three-phase', 'triphasé'], rows: ['L1', 'L2', 'L3'] },
 };
 
 const STYLES = `
@@ -125,15 +135,15 @@ const SPRITE = `
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function formatPower(w, threshold = 1000) {
+function formatPower(w, threshold = 1000, lang = 'en') {
   if (w === null || w === undefined || !Number.isFinite(w)) return '—';
   const abs = Math.abs(w);
-  const sign = w < 0 ? '−' : '';
+  const sign = w < 0 ? (lang === 'fr' ? '−' : '-') : '';
   const th = Number.isFinite(threshold) && threshold > 0 ? threshold : 1000;
   if (abs >= th) {
     // Décimales adaptées au seuil : 1 W = 0,001 kW si seuil = 1 ; 1,4 kW si seuil = 1000.
     const dec = Math.max(1, Math.min(6, Math.ceil(Math.log10(1000 / th))));
-    return `${sign}${(abs / 1000).toLocaleString('fr-FR', { maximumFractionDigits: dec })} kW`;
+    return `${sign}${fmtLocaleNumber(abs / 1000, { maximumFractionDigits: dec }, lang)} kW`;
   }
   return `${sign}${Math.round(abs)} W`;
 }
@@ -472,17 +482,71 @@ function readSpec(hass, spec, isTri) {
   return { w: null, phases: null };
 }
 
+// Mesures électriques optionnelles (tension / courant / puissance / fréquence).
+// Utilisé par le bloc MultiPlus (dc, ac, ac_in) : une entité par champ.
+function readMetrics(hass, m) {
+  if (!m || typeof m !== 'object') return null;
+  const out = {};
+  for (const k of ['voltage', 'current', 'power', 'frequency']) {
+    if (m[k]) out[k] = readPower(hass, m[k]);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// Mesures de la Maison : chaque champ accepte une entité unique (appliquée à
+// toutes les phases / ligne globale) ou un tableau de 3 entités [L1, L2, L3]
+// pour des mesures phase par phase.
+function readHouseMetrics(hass, m) {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  const out = {};
+  for (const k of ['voltage', 'current', 'power', 'frequency']) {
+    const spec = m[k];
+    if (!spec) continue;
+    if (Array.isArray(spec)) {
+      if (spec.length !== 3) continue;
+      out[k] = spec.map((id) => (id ? readPower(hass, id) : null));
+    } else {
+      out[k] = readPower(hass, spec);
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function fmtMetricNumber(v, dec, lang = 'en') {
+  return fmtLocaleNumber(v, { minimumFractionDigits: dec, maximumFractionDigits: dec }, lang);
+}
+
+// Assemble une ligne de mesures compacte : « 228V · 0,9A · 200W · 50,0Hz ».
+function metricText(m, keys, fp, lang = 'en') {
+  if (!m) return null;
+  const parts = [];
+  for (const [k, unit, dec] of keys) {
+    if (m[k] === null || m[k] === undefined) continue;
+    parts.push(k === 'power' ? fp(m[k]).replace(' ', '') : `${fmtMetricNumber(m[k], dec, lang)}${unit}`);
+  }
+  return parts.length ? parts.join(' · ') : null;
+}
+
+const AC_METRIC_KEYS = [['voltage', 'V', 0], ['current', 'A', 1], ['power', 'W', 0], ['frequency', 'Hz', 1]];
+
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
 function normalizeConfig(input) {
   return {
-    title: input.title || 'Flux énergie',
+    lang: (input.lang === 'fr' || input.language === 'fr') ? 'fr' : 'en',
+    title: input.title || (input.lang === 'fr' || input.language === 'fr' ? 'Flux énergie' : 'Energy flow'),
     show_header: input.show_header === true,
+    show_bus_labels: input.show_bus_labels !== false,
+    show_net_values: input.show_net_values !== false,
     system: input.system === 'tri' ? 'tri' : 'mono',
     victron: input.victron === 'tri' ? 'tri' : 'mono',
     acout1: input.acout1 === 'tri' ? 'tri' : 'mono',
+    acout2: input.acout2 === 'tri' ? 'tri' : (input.acout2 === 'mono' ? 'mono' : (input.system === 'tri' ? 'tri' : 'mono')),
+    acout_bottom: input.acout_bottom === 'out2' ? 'out2' : 'out1',
+    out1_name: typeof input.out1_name === 'string' ? input.out1_name.trim() : '',
+    out2_name: typeof input.out2_name === 'string' ? input.out2_name.trim() : '',
     topo: input.topo === 'parallele' ? 'parallele' : 'serie',
     kw_threshold: Number.isFinite(Number(input.kw_threshold)) && Number(input.kw_threshold) > 0 ? Number(input.kw_threshold) : 1000,
     grid: input.grid ?? null,
@@ -504,9 +568,15 @@ function normalizeConfig(input) {
 }
 
 function buildScene(config, hass) {
+  const lang = cardLang(config.lang);
+  const L = (en, fr) => TX(lang, en, fr);
   const triSys = config.system === 'tri';
   const triOut1 = config.acout1 === 'tri';
+  const triOut2 = config.acout2 === undefined ? triSys : config.acout2 === 'tri';
   const triV = config.victron === 'tri';
+  // Les deux sorties AC OUT sont symétriques : seul leur placement (haut/bas)
+  // change via acout_bottom.
+  const bottomOut2 = config.acout_bottom === 'out2';
 
   const acIn1 = [];
   const acIn2 = [];
@@ -516,28 +586,42 @@ function buildScene(config, hass) {
   const mk = (slot, kind, name, spec, tri) => {
     const r = readSpec(hass, spec, tri);
     if (!r) return null;
-    return { slot, kind, name, ...r };
+    const e = { slot, kind, name, ...r };
+    if (spec && typeof spec === 'object' && !Array.isArray(spec)) {
+      const m = readHouseMetrics(hass, spec.metrics);
+      if (m) e.metrics = m;
+      // Option `under: true` : affiche une charge AC OUT 1 sous Maison, au
+      // format Maison (largeur MultiPlus avec mesures, mêmes lignes de phase).
+      const outSlot = slot.endsWith('_out1') || slot.startsWith('out1_') || slot.endsWith('_out2') || slot.startsWith('out2_');
+      if (spec.under === true && (slot === 'house' || outSlot)) {
+        e.under = true;
+      }
+    }
+    return e;
   };
   const onAcIn = (spec) => !!(spec && typeof spec === 'object' && spec.bus === 'ac_in');
 
   // --- AC in 1 / AC in 2 ---
-  const grid = mk('grid', 'grid', 'Réseau', config.grid, triSys);
+  const grid = mk('grid', 'grid', L('Grid', 'Réseau'), config.grid, triSys);
   if (grid) acIn1.push(grid);
 
   if (config.generator) {
     const on2 = typeof config.generator === 'object' && config.generator.input === 'ac_in2';
-    const gen = mk(on2 ? 'gen_in2' : 'gen_in1', 'generator', 'Générateur', config.generator, triSys);
+    const gen = mk(on2 ? 'gen_in2' : 'gen_in1', 'generator', L('Generator', 'Générateur'), config.generator, triSys);
     if (gen) (on2 ? acIn2 : acIn1).push(gen);
   }
 
-  const mIn1 = mk('micro_in1', 'pv', 'Onduleur', config.micro_in1, triSys);
+  const mIn1 = mk('micro_in1', 'pv', L('Inverter', 'Onduleur'), config.micro_in1, triSys);
   if (mIn1) acIn1.push(mIn1);
 
-  // --- Maison : « Maison protégée » sur AC out 1, « Maison » (non protégée) sur AC in ---
+  // --- Maison : raccordée à AC OUT 1, AC OUT 2 ou AC IN ---
   if (config.house) {
     const inBus = onAcIn(config.house);
-    const h = mk(inBus ? 'house_in' : 'house', 'house', inBus ? 'Maison' : 'Maison protégée', config.house, inBus ? triSys : triOut1);
-    if (h) (inBus ? acIn1 : acOut1).push(h);
+    const houseBus = (typeof config.house === 'object' && !Array.isArray(config.house) && config.house.bus) || 'ac_out1';
+    const onOut2 = !inBus && houseBus === 'ac_out2';
+    // La Maison suit toujours le mode de phases du système AC (system).
+    const h = mk(inBus ? 'house_in' : 'house', 'house', L('House', 'Maison'), config.house, triSys);
+    if (h) (inBus ? acIn1 : (onOut2 ? acOut2 : acOut1)).push(h);
   }
 
   // --- Auxiliaire 1 / 2 : bus = ac_out1 (défaut) | ac_out2 | ac_in ---
@@ -545,12 +629,12 @@ function buildScene(config, hass) {
     const spec = config[key];
     if (!spec) continue;
     const zone = (typeof spec === 'object' && spec.bus) || 'ac_out1';
-    const name = (typeof spec === 'object' && spec.name) || `Auxiliaire ${idx}`;
+    const name = (typeof spec === 'object' && spec.name) || `${L('Auxiliary', 'Auxiliaire')} ${idx}`;
     if (zone === 'ac_in') {
       const e = mk(`aux${idx}_in`, 'load', name, spec, triSys);
       if (e) acIn1.push(e);
     } else if (zone === 'ac_out2') {
-      const e = mk(`aux${idx}_out2`, 'load', name, spec, triSys);
+      const e = mk(`aux${idx}_out2`, 'load', name, spec, triOut2);
       if (e) acOut2.push(e);
     } else {
       const e = mk(`aux${idx}_out1`, 'load', name, spec, triOut1);
@@ -561,27 +645,27 @@ function buildScene(config, hass) {
   // --- Voiture (compatibilité) : slot auxiliaire libre ou débordement ---
   if (config.ev) {
     const inBus = onAcIn(config.ev);
-    const ev = mk(inBus ? 'ev_in' : 'ev_out1', 'ev', 'Voiture', config.ev, inBus ? triSys : triOut1);
+    const ev = mk(inBus ? 'ev_in' : 'ev_out1', 'ev', L('Car', 'Voiture'), config.ev, inBus ? triSys : triOut1);
     if (ev) (inBus ? acIn1 : acOut1).push(ev);
   }
 
   // --- AC out 1 (onduleur PV + charges historiques) ---
-  const mOut1 = mk('micro_out1', 'pv', 'Onduleur', config.micro_out1, triOut1);
+  const mOut1 = mk('micro_out1', 'pv', L('Inverter', 'Onduleur'), config.micro_out1, triOut1);
   if (mOut1) acOut1.push(mOut1);
 
   config.out1.forEach((item, i) => {
     const spec = typeof item === 'string' ? { entity: item } : item;
-    const e = mk(`out1_${i}`, 'load', (spec && spec.name) || `Charge ${i + 1}`, spec, triOut1);
+    const e = mk(`out1_${i}`, 'load', (spec && spec.name) || `${L('Load', 'Charge')} ${i + 1}`, spec, triOut1);
     if (e) acOut1.push(e);
   });
 
   // --- AC out 2 (optionnel : auxiliaires, onduleur PV, charges historiques) ---
   config.out2.forEach((item, i) => {
     const spec = typeof item === 'string' ? { entity: item } : item;
-    const e = mk(`out2_${i}`, 'load', (spec && spec.name) || `Charge ${i + 1}`, spec, triSys);
+    const e = mk(`out2_${i}`, 'load', (spec && spec.name) || `${L('Load', 'Charge')} ${i + 1}`, spec, triOut2);
     if (e) acOut2.push(e);
   });
-  const mOut2 = mk('micro_out2', 'pv', 'Onduleur', config.micro_out2, triSys);
+  const mOut2 = mk('micro_out2', 'pv', L('Inverter', 'Onduleur'), config.micro_out2, triOut2);
   if (mOut2) acOut2.push(mOut2);
 
   // --- DC : MPPT (4 trackers max), batteries (4 max), auxiliaires DC (4 max) ---
@@ -687,24 +771,32 @@ function buildScene(config, hass) {
   }
   let total = inv.total ? readPower(hass, inv.total) : null;
   if (total === null && rows.every((v) => v !== null)) total = rows.reduce((a, b) => a + b, 0);
+  const defaultRowLabels = triVictron ? ['L1', 'L2', 'L3'] : ['P'];
+  const customRowLabels = Array.isArray(inv.row_labels) ? inv.row_labels : [];
+  const rowLabels = defaultRowLabels.map((def, i) => {
+    const custom = typeof customRowLabels[i] === 'string' ? customRowLabels[i].trim() : '';
+    return custom || def;
+  });
 
   // Mesures optionnelles du bloc Victron : DC (tension/courant/puissance),
   // AC sortie (tension/courant/puissance/fréquence) et AC entrée.
-  const readMetrics = (m) => {
-    if (!m || typeof m !== 'object') return null;
-    const out = {};
-    for (const k of ['voltage', 'current', 'power', 'frequency']) {
-      if (m[k]) out[k] = readPower(hass, m[k]);
-    }
-    return Object.keys(out).length ? out : null;
-  };
-
   return {
+    lang,
     topo: config.topo,
+    acoutBottom: bottomOut2 ? 'out2' : 'out1',
+    out1Name: String(config.out1_name || '').trim() || 'AC OUT 1',
+    out2Name: String(config.out2_name || '').trim() || 'AC OUT 2',
+    showBusLabels: config.show_bus_labels !== false,
+    showNetValues: config.show_net_values !== false,
     kwThreshold: config.kw_threshold,
     victron: {
-      mode: config.victron, rows, total, nominal: inv.nominal ?? null,
-      metrics: { dc: readMetrics(inv.dc), ac: readMetrics(inv.ac), ac_in: readMetrics(inv.ac_in) },
+      mode: config.victron, rows, rowLabels, total, nominal: inv.nominal ?? null,
+      title: (typeof inv.title === 'string' && inv.title.trim()) ? inv.title.trim() : L('Central Inverter', 'Onduleur central'),
+      metrics: {
+        dc: readMetrics(hass, inv.dc),
+        ac: readMetrics(hass, inv.ac),
+        ac_in: readMetrics(hass, inv.ac_in),
+      },
     },
     acIn1, acIn2, acOut1, acOut2,
     mppt, batteries, auxDc,
@@ -717,47 +809,27 @@ function buildScene(config, hass) {
 /* Rendu SVG                                                           */
 /* ------------------------------------------------------------------ */
 
-function entityBox(e, x) {
-  const h = e.phases ? 150 : L.boxH;
-  const y = e.centerY - h / 2;
-  const c = COLORS[e.kind];
-  const fullName = String(e.name || '');
-  const shortName = fullName.length > 15 ? `${fullName.slice(0, 14)}…` : fullName;
-  const nameStyle = shortName.length > 13 ? ' style="font-size:12px"'
-    : shortName.length > 11 ? ' style="font-size:13px"' : '';
-  if (e.phases) {
-    const rows = e.phases.map((ph, i) =>
-      `<text class="box-sub" x="${x + 44}" y="${y + 64 + i * 20}">${ph.l}</text>` +
-      `<text class="box-value" x="${x + L.boxW - 12}" y="${y + 64 + i * 20}" text-anchor="end" fill="${c}">${formatPower(ph.w)}</text>`
-    ).join('');
-    return `
-      <rect class="box" x="${x}" y="${y}" width="${L.boxW}" height="${h}" rx="12"/>
-      <g transform="translate(${x + 16},${y + 10})">${icon(e.kind, 18, c)}</g>
-      <text class="box-title" x="${x + 44}" y="${y + 22}"${nameStyle}>${shortName}</text>
-      <text class="box-sub" x="${x + 44}" y="${y + 38}">${SUBS[e.kind]}</text>
-      ${rows}
-      <line class="divider" x1="${x + 14}" y1="${y + 116}" x2="${x + L.boxW - 14}" y2="${y + 116}"/>
-      <text class="inv-total-label" x="${x + 44}" y="${y + 137}">Total</text>
-      <text class="box-value" x="${x + L.boxW - 12}" y="${y + 137}" text-anchor="end" fill="${c}">${formatPower(e.w)}</text>`;
-  }
-  return `
-    <rect class="box" x="${x}" y="${y}" width="${L.boxW}" height="${h}" rx="12"/>
-    <g transform="translate(${x + 16},${y + 10})">${icon(e.kind, 18, c)}</g>
-    <text class="box-title" x="${x + 44}" y="${y + 22}"${nameStyle}>${shortName}</text>
-    <text class="box-value" x="${x + 44}" y="${y + 43}" fill="${c}">${formatPower(e.w)}</text>
-    <text class="box-sub" x="${x + 44}" y="${y + 59}">${SUBS[e.kind]}</text>`;
-}
-
 function renderSvg(scene) {
-  const labels = VICTRON[scene.victron.mode].rows;
+  const lang = cardLang(scene.lang);
+  const L = (en, fr) => TX(lang, en, fr);
+  const labels = (Array.isArray(scene.victron.rowLabels) && scene.victron.rowLabels.length) ? scene.victron.rowLabels : VICTRON[scene.victron.mode].rows;
   const parallel = scene.topo === 'parallele';
+  const showBusLabels = scene.showBusLabels !== false;
+  const showNetValues = scene.showNetValues !== false;
   const kwTh = scene.kwThreshold || 1000;
-  const fp = (w) => formatPower(w, kwTh);
+  const fp = (w) => formatPower(w, kwTh, lang);
   const { acIn1, acIn2, acOut1, acOut2, mppt, batteries, auxDc } = scene;
+  // Les deux sorties AC OUT sont symétriques : l'utilisateur choisit laquelle
+  // occupe la place du bas (celle qui alimente la zone sous Maison).
+  const bottomOut2 = scene.acoutBottom === 'out2';
+  const bottomOutArr = bottomOut2 ? acOut2 : acOut1;
+  const topOutArr = bottomOut2 ? acOut1 : acOut2;
 
   // ---- Carte maître adaptative (viewBox 760 de large, calibré pour la colonne HA) ----
   const AUXDC = 'var(--auxdc)';
-  const TOP = { y: 10, w: 132, h: 134, gap: 16 };
+  // Espacement unique entre tuiles, à l'horizontale comme à la verticale.
+  const CARD_GAP = 14;
+  const TOP = { y: 10, w: 132, h: 134, gap: CARD_GAP };
   const DC_Y = 162;
   const INV = { x: 244, y: 188, w: 232, h: 224, cx: 360, bottom: 412 };
   const PORT_UP = 240;   // AC in 2 (gauche) / AC out 2 (droite)
@@ -768,32 +840,122 @@ function renderSvg(scene) {
   const H_TRI = 132, H_MONO = 70;
   const STEP_Y = 120;
   const INV_CY = INV.y + INV.h / 2;   // centre vertical du MultiPlus (ancre)
-  const COL_SPACE = 30;               // écart entre boîtes d'une colonne centrée
+  const COL_SPACE = CARD_GAP;         // écart entre boîtes d'une colonne centrée
   const CENTER_MIN_TOP = DC_Y + 18;   // la colonne ne remonte pas sur le bus DC
 
-  const boxH = (e) => (e.phases ? H_TRI : H_MONO);
+  // La Maison sous le MultiPlus s'élargit à la largeur du MultiPlus (INV.w)
+  // quand des mesures optionnelles (tension / courant / puissance / fréquence)
+  // sont configurées. Deux modes :
+  //   - mesures globales (entité unique) → ligne compacte sous le Total ;
+  //   - mesures par phase (tableau de 3 entités, ou entité unique répétée) →
+  //     chaque ligne L1/L2/L3 affiche ses valeurs (tension · courant · puissance · fréquence).
+  const HOUSE_METRICS_H = 28;
+  const NARROW_PHASE_METRICS_H = 34;
+  // Les tuiles sous le Victron (slots *_in) ont la place de s'élargir à la
+  // largeur du MultiPlus (INV.w) quand elles ont des mesures ; les tuiles des
+  // colonnes gauche/droite restent à BOX_W et affichent des mesures compactes.
+  const isUnderSlot = (e) => e.under === true || String(e.slot || '').endsWith('_in') || e.slot === 'house';
+  const wideBox = (e) => !!e.metrics && isUnderSlot(e);
+  const hasPhaseMetrics = (e) => !!e.metrics && !!e.phases
+    && AC_METRIC_KEYS.some(([k]) => Array.isArray(e.metrics[k]));
+  const scalarMetric = (v) => (Array.isArray(v) ? v[0] : v);
+  const metricValAt = (v, i) => (Array.isArray(v) ? (v[i] !== undefined ? v[i] : null) : (v !== undefined && v !== null ? v : null));
+  const globalMetricsText = (e) => {
+    if (!e.metrics || hasPhaseMetrics(e)) return null;
+    const m = {};
+    for (const [k] of AC_METRIC_KEYS) if (e.metrics[k] !== undefined) m[k] = scalarMetric(e.metrics[k]);
+    return metricText(m, AC_METRIC_KEYS, fp, lang);
+  };
+  const phaseMetricText = (e, i) => {
+    if (!hasPhaseMetrics(e)) return null;
+    const m = e.metrics;
+    const ph = e.phases[i];
+    const vals = {
+      voltage: metricValAt(m.voltage, i),
+      current: metricValAt(m.current, i),
+      power: Array.isArray(m.power) ? metricValAt(m.power, i) : ph.w,
+      frequency: metricValAt(m.frequency, i),
+    };
+    return metricText(vals, AC_METRIC_KEYS, fp, lang);
+  };
+  // Tuile étroite avec phases : puissance sur la ligne de phase, puis
+  // tension · courant · fréquence sur une seconde ligne compacte.
+  const narrowPhaseLine = (e, i) => metricText(
+    { voltage: metricValAt(e.metrics.voltage, i), current: metricValAt(e.metrics.current, i), frequency: metricValAt(e.metrics.frequency, i) },
+    [['voltage', 'V', 0], ['current', 'A', 1], ['frequency', 'Hz', 1]], fp, lang,
+  );
+  // Tuile étroite monophasée : deux lignes compactes (V·A puis W·Hz).
+  const narrowMonoMetricLines = (e) => {
+    if (!e.metrics || e.phases || wideBox(e)) return [];
+    const m = e.metrics;
+    const l1 = metricText({ voltage: scalarMetric(m.voltage), current: scalarMetric(m.current) }, [['voltage', 'V', 0], ['current', 'A', 1]], fp, lang);
+    const l2 = metricText({ power: scalarMetric(m.power), frequency: scalarMetric(m.frequency) }, [['power', 'W', 0], ['frequency', 'Hz', 1]], fp, lang);
+    return [l1, l2].filter(Boolean);
+  };
+  const boxExtraH = (e) => {
+    if (wideBox(e)) return globalMetricsText(e) ? HOUSE_METRICS_H : 0;
+    if (e.metrics && e.phases) return NARROW_PHASE_METRICS_H;
+    if (e.metrics && !e.phases) {
+      const n = narrowMonoMetricLines(e).length;
+      return n ? 14 + 14 * n : 0;
+    }
+    return 0;
+  };
+  const boxW = (e) => (wideBox(e) ? INV.w : BOX_W);
+  const boxH = (e) => (e.phases ? H_TRI : H_MONO) + boxExtraH(e);
+  const underLeft = (e) => UNDER_X - (boxW(e) - BOX_W) / 2;
+  const underRight = (e) => underLeft(e) + boxW(e);
 
   // ---- Placement adaptatif : chaque zone verticale est une pile sans trou ----
   // Les entités présentes occupent les positions successives de la zone à partir du
   // haut (dans l'ordre sémantique des slots). Les éléments hors slots (listes out1 /
   // out2) remplissent d'abord les slots libres préférés de leur zone, puis débordent
   // sous la colonne de droite.
+  // La Maison (protégée sur AC OUT 1 ou non protégée sur AC IN) reste toujours
+  // dans la zone sous le Victron : seul son raccordement de flux change.
+  const protectedHouse = acOut1.find((e) => e.slot === 'house') || acOut2.find((e) => e.slot === 'house') || null;
+  const flaggedUnderOut1 = acOut1.filter((e) => e.under === true);
+  const flaggedUnderOut2 = acOut2.filter((e) => e.under === true);
+  const flaggedUnder = [...flaggedUnderOut1, ...flaggedUnderOut2];
+  // Sortie du bas = celle choisie par l'utilisateur (out1 par défaut, out2 si
+  // acout_bottom: out2) ; la sortie du haut occupe la colonne supérieure.
+  const swapOutZones = bottomOut2;
+  const out1Zone = {
+    x: RIGHT_X, mode: 'right', ys: [468, 612, 756, 900],
+    keys: ['aux1_out1', 'aux2_out1', 'micro_out1'], prefs: ['aux1_out1', 'aux2_out1'],
+  };
+  const out2Zone = {
+    x: RIGHT_X, mode: 'right', ys: [190, 260, 330],
+    keys: ['aux1_out2', 'aux2_out2', 'micro_out2'], prefs: ['aux1_out2', 'aux2_out2'],
+  };
+  if (swapOutZones) {
+    out1Zone.stackTop = true;
+    out2Zone.belowZone = 'out1';
+  } else {
+    out2Zone.stackTop = true;
+    out1Zone.belowZone = 'out2';
+  }
   const ZONES = {
     in2: { x: LEFT_X, mode: 'left2', ys: [240], keys: ['gen_in2'] },
     in1: { x: LEFT_X, mode: 'left', ys: [336, 468, 600], keys: ['micro_in1', 'grid', 'gen_in1'], centered: true },
-    out1: {
-      x: RIGHT_X, mode: 'right', ys: [468, 612, 756, 900],
-      keys: ['house', 'aux1_out1', 'aux2_out1', 'micro_out1'], prefs: ['aux1_out1', 'aux2_out1'], belowZone: 'out2',
-    },
-    out2: {
-      x: RIGHT_X, mode: 'right', ys: [190, 260, 330],
-      keys: ['aux1_out2', 'aux2_out2', 'micro_out2'], prefs: ['aux1_out2', 'aux2_out2'], stackTop: true,
-    },
-    under: { x: UNDER_X, mode: 'under', ys: [468, 604, 740], keys: ['house_in', 'aux1_in', 'aux2_in'], stackBelow: true },
+    out1: out1Zone,
+    out2: out2Zone,
+    under: { x: UNDER_X, mode: 'under', ys: [468, 604, 740], keys: ['house_in', 'house', 'aux1_in', 'aux2_in'], stackBelow: true },
   };
 
   const assigned = { in1: [], in2: [], out1: [], out2: [], under: [] };
-  const rightOverflow = [];
+  // Empile une liste de boîtes à partir de startY et renvoie le haut suivant
+  // (les éléments en débordement restent ainsi collés à la pile de leur zone,
+  // sans saut vers le bas de la colonne).
+  const stackY = (zone, z, list, startY, gap) => {
+    let y = startY;
+    for (const e of list) {
+      const h = boxH(e);
+      assigned[zone].push({ e, p: [z.x, y + h / 2, z.mode] });
+      y += h + gap;
+    }
+    return y;
+  };
   // Colonne centrée verticalement sur le MultiPlus : les boîtes présentes sont
   // réparties autour du centre du MultiPlus (et jamais au-dessus du bus DC).
   const columnCenters = (heights, minTop = CENTER_MIN_TOP) => {
@@ -825,27 +987,22 @@ function renderSvg(scene) {
     const ordered = ranks.map((r) => slotted.get(r));
     if (z.belowZone) {
       const other = assigned[z.belowZone] || [];
+      // Cas d'une seule charge sur la sortie du bas (ex. charge essentielle) :
+      // centrée sur le port bas pour un flux horizontal droit, sans virage.
+      const all = ordered.concat(pending);
+      if (!other.length && all.length === 1) {
+        stackY(zone, z, all, PORT_LOW - boxH(all[0]) / 2, CARD_GAP);
+        return;
+      }
       let startY = PORT_LOW - 24;
-      if (other.length) startY = Math.max(...other.map((it) => it.p[1] + boxH(it.e) / 2)) + 14;
-      let y = startY;
-      ordered.forEach((it) => {
-        const h = boxH(it);
-        const center = y + h / 2;
-        y += h + 26;
-        assigned[zone].push({ e: it, p: [z.x, center, z.mode] });
-      });
-      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      if (other.length) startY = Math.max(...other.map((it) => it.p[1] + boxH(it.e) / 2)) + CARD_GAP;
+      const y = stackY(zone, z, ordered, startY, CARD_GAP);
+      stackY(zone, z, pending, y, CARD_GAP);
       return;
     }
     if (z.stackBelow) {
-      let y = INV.bottom + 10;
-      ordered.forEach((it) => {
-        const h = boxH(it);
-        const center = y + h / 2;
-        y += h + 30;
-        assigned[zone].push({ e: it, p: [z.x, center, z.mode] });
-      });
-      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      const y = stackY(zone, z, ordered, INV.bottom + CARD_GAP, CARD_GAP);
+      stackY(zone, z, pending, y, CARD_GAP);
       return;
     }
     if (z.centered) {
@@ -853,26 +1010,23 @@ function renderSvg(scene) {
       if (zone === 'in1' && assigned.in2.length) {
         minTop = Math.max(...assigned.in2.map((it) => it.p[1] + boxH(it.e) / 2)) + 18;
       }
-      const centers = columnCenters(ordered.map((it) => boxH(it)), minTop);
-      ordered.forEach((it, i) => assigned[zone].push({ e: it, p: [z.x, centers[i], z.mode] }));
-      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      const all = ordered.concat(pending);
+      const centers = columnCenters(all.map((it) => boxH(it)), minTop);
+      all.forEach((it, i) => assigned[zone].push({ e: it, p: [z.x, centers[i], z.mode] }));
       return;
     }
     if (z.stackTop) {
-      // AC OUT 2 : empilé sous la rangée DC du haut, avec un vrai écart entre les tuiles.
-      let y = TOP.y + TOP.h + 16;
-      ordered.forEach((it) => {
-        const h = boxH(it);
-        const center = y + h / 2;
-        y += h + 24;
-        assigned[zone].push({ e: it, p: [z.x, center, z.mode] });
-      });
-      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      // AC OUT 2 : empilé sous la rangée DC du haut, écart unifié entre les tuiles.
+      const y = stackY(zone, z, ordered, TOP.y + TOP.h + CARD_GAP, CARD_GAP);
+      stackY(zone, z, pending, y, CARD_GAP);
       return;
     }
     if (z.prefs) {
-      ordered.forEach((it, i) => assigned[zone].push({ e: it, p: [z.x, z.ys[i], z.mode] }));
-      pending.forEach((e) => rightOverflow.push({ e, zone }));
+      const all = ordered.concat(pending);
+      all.forEach((it, i) => {
+        const y = i < z.ys.length ? z.ys[i] : z.ys[z.ys.length - 1] + (i - z.ys.length + 1) * STEP_Y;
+        assigned[zone].push({ e: it, p: [z.x, y, z.mode] });
+      });
       return;
     }
     // zones restantes : remplissage par le haut (sans trou).
@@ -883,15 +1037,37 @@ function renderSvg(scene) {
       assigned[zone].push({ e, p: [z.x, y, z.mode] });
     });
   };
+  if (flaggedUnder.length) {
+    ZONES.under.keys = [
+      'house_in', 'house',
+      ...flaggedUnder.map((e) => e.slot),
+      'aux1_in', 'aux2_in',
+    ];
+  }
+  const underItems = [
+    ...acIn1.filter((e) => e.slot.endsWith('_in')),
+    ...(protectedHouse ? [protectedHouse] : []),
+    ...flaggedUnderOut1,
+    ...flaggedUnderOut2,
+  ];
+  const placeRightZones = () => {
+    const out1Loads = acOut1.filter((e) => e.slot !== 'house' && e.under !== true);
+    const out2Loads = acOut2.filter((e) => e.slot !== 'house' && e.under !== true);
+    if (swapOutZones) {
+      placeZone('out1', out1Loads);
+      placeZone('out2', out2Loads);
+    } else {
+      placeZone('out2', out2Loads);
+      placeZone('out1', out1Loads);
+    }
+  };
   placeZone('in2', acIn2);
   placeZone('in1', acIn1.filter((e) => !e.slot.endsWith('_in')));
-  placeZone('under', acIn1.filter((e) => e.slot.endsWith('_in')));
-  placeZone('out2', acOut2);
-  placeZone('out1', acOut1);
-  const rightOverflowBase = ZONES.out1.ys[ZONES.out1.ys.length - 1];
-  rightOverflow.forEach((item, i) => {
-    assigned[item.zone].push({ e: item.e, p: [RIGHT_X, rightOverflowBase + (i + 1) * STEP_Y, 'right'] });
-  });
+  placeZone('under', underItems);
+  placeRightZones();
+  const underOut1 = assigned.under.filter((it) => acOut1.includes(it.e));
+  const underOut2 = assigned.under.filter((it) => acOut2.includes(it.e));
+  const underAcIn = assigned.under.filter((it) => !underOut1.includes(it) && !underOut2.includes(it));
 
   // ---- Puissances nettes ----
   const mpptTotal = scene.mpptTotal ?? mppt.reduce((a, t) => a + t.w, 0);
@@ -929,7 +1105,7 @@ function renderSvg(scene) {
 
   const p = [];
   const boxLayer = [];
-  p.push(`<svg viewBox="0 0 ${canvasW} ${canvasH}" role="img" aria-label="Flux d'énergie">`);
+  p.push(`<svg viewBox="0 0 ${canvasW} ${canvasH}" role="img" aria-label="${L('Energy flow', "Flux d'énergie")}">`);
 
   // ---- Segments de bus cumulés (identiques à la version précédente) ----
   const merged = new Set();
@@ -957,14 +1133,31 @@ function renderSvg(scene) {
   const entityNode = (it, edgeX) => ({
     id: it.e, pos: it.p[1], inj: towardBus(it.e), stub: [edgeX, it.p[1]],
   });
-  const link = (it, edgeX, busX) => {
+  // Liaison horizontale avec petit saut si elle croise l'autre bus vertical.
+  const hopH = (x1, x2, y, crosses = []) => {
+    const lo = Math.min(x1, x2), hi = Math.max(x1, x2);
+    const xs = crosses.filter((x) => x > lo + 7 && x < hi - 7);
+    if (!xs.length) return `M${x1},${y} L${x2},${y}`;
+    const dir = x2 >= x1 ? 1 : -1;
+    xs.sort((a, b) => (dir > 0 ? a - b : b - a));
+    let d = `M${x1},${y}`;
+    for (const x of xs) {
+      if (dir > 0) d += ` L${x - 5},${y} A5,5 0 0 1 ${x + 5},${y}`;
+      else d += ` L${x + 5},${y} A5,5 0 0 0 ${x - 5},${y}`;
+    }
+    return `${d} L${x2},${y}`;
+  };
+  const rangeOf = (nodes) => (nodes.length
+    ? [Math.min(...nodes.map((n) => n.pos)), Math.max(...nodes.map((n) => n.pos))]
+    : null);
+  const crossesAt = (range, x, y) => (range && y >= range[0] && y <= range[1] ? [x] : []);
+  const link = (it, edgeX, busX, crosses = []) => {
     const e = it.e;
     if (merged.has(e)) return;
     const t = towardBus(e);
-    p.push(flow(t >= 0
-      ? `M${edgeX},${it.p[1]} L${busX},${it.p[1]}`
-      : `M${busX},${it.p[1]} L${edgeX},${it.p[1]}`, COLORS[e.kind], e.w));
-    p.push(`<circle cx="${busX}" cy="${it.p[1]}" r="3" fill="${COLORS[e.kind]}"/>`);
+    const y = it.p[1];
+    p.push(flow(t >= 0 ? hopH(edgeX, busX, y, crosses) : hopH(busX, edgeX, y, crosses), COLORS[e.kind], e.w));
+    p.push(`<circle cx="${busX}" cy="${y}" r="3" fill="${COLORS[e.kind]}"/>`);
   };
 
   // ---- DC (en haut) ----
@@ -997,64 +1190,83 @@ function renderSvg(scene) {
     p.push(flow(t >= 0
       ? `M${LEFT_X + BOX_W},${PORT_UP} L${INV.x},${PORT_UP}`
       : `M${INV.x},${PORT_UP} L${LEFT_X + BOX_W},${PORT_UP}`, COLORS.generator, it.e.w));
-    p.push(`<text class="bus-label" x="${INV.x - 8}" y="${PORT_UP - 14}" text-anchor="end">AC IN 2</text>`);
-    p.push(`<text class="net-label" x="${INV.x - 8}" y="${PORT_UP + 20}" text-anchor="end">${in2Net >= 0 ? '→' : '←'} ${fp(Math.abs(in2Net))}</text>`);
+    if (showBusLabels) p.push(`<text class="bus-label" x="${INV.x - 8}" y="${PORT_UP - 14}" text-anchor="end">AC IN 2</text>`);
+    if (showNetValues) p.push(`<text class="net-label" x="${INV.x - 8}" y="${PORT_UP + 20}" text-anchor="end">${in2Net >= 0 ? '→' : '←'} ${fp(Math.abs(in2Net))}</text>`);
   }
 
   // ---- AC IN 1 (onduleur PV en haut, réseau, groupe) + charges sur AC in (piquage sous le Victron) ----
   if (acIn1.length) {
     const nodes = [{ pos: PORT_LOW, inj: -in1Net, id: 'portIn1' }, ...assigned.in1.map((it) => entityNode(it, LEFT_X + BOX_W))];
-    assigned.under.forEach((it) => nodes.push(entityNode(it, UNDER_X)));
+    underAcIn.forEach((it) => nodes.push(entityNode(it, underLeft(it.e))));
     drawBusSegments('y', BUS_IN, nodes, COLORS.grid, 14, false);
     // Sens du flux au port : surplus du bus (in1Net > 0, import) → bus vers MultiPlus ;
     // déficit (in1Net < 0, export) → MultiPlus vers bus.
     p.push(flow(in1Net < 0 ? `M${INV.x},${PORT_LOW} L${BUS_IN},${PORT_LOW}` : `M${BUS_IN},${PORT_LOW} L${INV.x},${PORT_LOW}`, COLORS.grid, Math.abs(in1Net)));
     p.push(`<circle cx="${BUS_IN}" cy="${PORT_LOW}" r="3" fill="${COLORS.grid}"/>`);
     assigned.in1.forEach((it) => link(it, LEFT_X + BOX_W, BUS_IN));
-    assigned.under.forEach((it) => link(it, UNDER_X, BUS_IN));
-    p.push(`<text class="bus-label" x="${INV.x - 8}" y="${PORT_LOW - 24}" text-anchor="end">AC IN 1</text>`);
-    p.push(`<text class="net-label" x="${INV.x - 8}" y="${PORT_LOW - 10}" text-anchor="end">${in1Net >= 0 ? '→' : '←'} ${fp(Math.abs(in1Net))}</text>`);
+    underAcIn.forEach((it) => link(it, underLeft(it.e), BUS_IN));
+    if (showBusLabels) p.push(`<text class="bus-label" x="${INV.x - 8}" y="${PORT_LOW - 24}" text-anchor="end">AC IN 1</text>`);
+    if (showNetValues) p.push(`<text class="net-label" x="${INV.x - 8}" y="${PORT_LOW - 10}" text-anchor="end">${in1Net >= 0 ? '→' : '←'} ${fp(Math.abs(in1Net))}</text>`);
   }
 
-  // ---- AC OUT 1 (protégé) : canal direct du port bas vers le bus à x=562 ----
-  if (assigned.out1.length) {
-    p.push(flow(out1Net <= 0
-      ? `M${INV.x + INV.w},${PORT_LOW} L${BUS_OUT},${PORT_LOW}`
-      : `M${BUS_OUT},${PORT_LOW} L${INV.x + INV.w},${PORT_LOW}`, COLORS.house, out1Net));
-    p.push(`<circle cx="${BUS_OUT}" cy="${PORT_LOW}" r="3" fill="${COLORS.house}"/>`);
-    const nodes = [{ pos: PORT_LOW, inj: -out1Net, id: 'portOut1' }, ...assigned.out1.map((it) => entityNode(it, RIGHT_X))];
-    drawBusSegments('y', BUS_OUT, nodes, COLORS.house, 14, false);
-    assigned.out1.forEach((it) => link(it, RIGHT_X, BUS_OUT));
-    p.push(`<text class="bus-label" x="482" y="298" style="font-size:10px">AC OUT 1</text>`);
-    p.push(`<text class="badge-label" x="482" y="310" style="font-size:8.5px">${parallel ? 'réseau protégé' : 'protégé'}</text>`);
-    p.push(`<text class="net-label" x="484" y="323">${out1Net <= 0 ? '→' : '←'} ${fp(Math.abs(out1Net))}</text>`);
-  }
-
-  // ---- AC OUT 2 (optionnel, au-dessus) : port haut, bus propre (séparé d'AC OUT 1) ----
-  if (assigned.out2.length) {
-    p.push(flow(out2Net <= 0
-      ? `M${INV.x + INV.w},${PORT_UP} L${BUS_OUT2},${PORT_UP}`
-      : `M${BUS_OUT2},${PORT_UP} L${INV.x + INV.w},${PORT_UP}`, COLORS.house, out2Net));
-    p.push(`<circle cx="${BUS_OUT2}" cy="${PORT_UP}" r="3" fill="${COLORS.house}"/>`);
-    const nodes = [{ pos: PORT_UP, inj: -out2Net, id: 'portOut2' }, ...assigned.out2.map((it) => entityNode(it, RIGHT_X))];
-    drawBusSegments('y', BUS_OUT2, nodes, COLORS.house, 14, false);
-    assigned.out2.forEach((it) => link(it, RIGHT_X, BUS_OUT2));
-    p.push(`<text class="bus-label" x="482" y="207" style="font-size:10px">AC out 2</text>`);
-    p.push(`<text class="badge-label warn" x="484" y="218" style="font-size:8.5px">optionnel</text>`);
-    p.push(`<text class="net-label" x="482" y="230">${out2Net <= 0 ? '→' : '←'} ${fp(Math.abs(out2Net))}</text>`);
-  }
+  // ---- Bus AC OUT 1 / AC OUT 2 : les deux sorties sont identiques ; seule la
+  // position (haut/bas, via acout_bottom) change. Le bus du bas (x=520) est le
+  // plus proche du Victron, celui du haut utilise x=562. ----
+  const out1IsBottom = !bottomOut2;
+  const out1BusX = out1IsBottom ? BUS_OUT : BUS_OUT2;
+  const out2BusX = out1IsBottom ? BUS_OUT2 : BUS_OUT;
+  const out1PortY = out1IsBottom ? PORT_LOW : PORT_UP;
+  const out2PortY = out1IsBottom ? PORT_UP : PORT_LOW;
+  const out1Active = assigned.out1.length > 0 || underOut1.length > 0;
+  const out2Active = assigned.out2.length > 0 || underOut2.length > 0;
+  const out1Nodes = out1Active ? [
+    { pos: out1PortY, inj: -out1Net, id: 'portOut1' },
+    ...assigned.out1.map((it) => entityNode(it, RIGHT_X)),
+    ...underOut1.map((it) => entityNode(it, underRight(it.e))),
+  ] : [];
+  const out2Nodes = out2Active ? [
+    { pos: out2PortY, inj: -out2Net, id: 'portOut2' },
+    ...assigned.out2.map((it) => entityNode(it, RIGHT_X)),
+    ...underOut2.map((it) => entityNode(it, underRight(it.e))),
+  ] : [];
+  const out1Range = rangeOf(out1Nodes);
+  const out2Range = rangeOf(out2Nodes);
+  const drawOutBus = (o) => {
+    if (!o.active) return;
+    const portCross = crossesAt(o.otherRange, o.otherBusX, o.portY);
+    p.push(flow(o.net <= 0
+      ? hopH(INV.x + INV.w, o.busX, o.portY, portCross)
+      : hopH(o.busX, INV.x + INV.w, o.portY, portCross), COLORS.house, o.net));
+    p.push(`<circle cx="${o.busX}" cy="${o.portY}" r="3" fill="${COLORS.house}"/>`);
+    drawBusSegments('y', o.busX, o.nodes, COLORS.house, 14, false);
+    o.list.forEach((it) => link(it, RIGHT_X, o.busX, crossesAt(o.otherRange, o.otherBusX, it.p[1])));
+    o.under.forEach((it) => link(it, underRight(it.e), o.busX, crossesAt(o.otherRange, o.otherBusX, it.p[1])));
+    if (showBusLabels) {
+      p.push(`<text class="bus-label" x="482" y="${o.labelY}" style="font-size:10px">${escapeXml(o.name)}</text>`);
+    }
+    if (showNetValues) p.push(`<text class="net-label" x="${o.netX}" y="${o.netY}">${o.net <= 0 ? '→' : '←'} ${fp(Math.abs(o.net))}</text>`);
+  };
+  drawOutBus({
+    active: out1Active, outNum: 1, busX: out1BusX, portY: out1PortY,
+    nodes: out1Nodes, net: out1Net, list: assigned.out1, under: underOut1,
+    otherBusX: out2BusX, otherRange: out2Range, name: scene.out1Name,
+    labelY: out1IsBottom ? 298 : 207, netY: out1IsBottom ? 323 : 230, netX: out1IsBottom ? 484 : 482,
+  });
+  drawOutBus({
+    active: out2Active, outNum: 2, busX: out2BusX, portY: out2PortY,
+    nodes: out2Nodes, net: out2Net, list: assigned.out2, under: underOut2,
+    otherBusX: out1BusX, otherRange: out1Range, name: scene.out2Name,
+    labelY: out1IsBottom ? 207 : 298, netY: out1IsBottom ? 230 : 323, netX: out1IsBottom ? 482 : 484,
+  });
 
   // ---- Zone sous le Victron : Maison / Auxiliaires sur AC in ----
   if (parallel) {
-    if (assigned.under.length) {
-      const topY = Math.min(...assigned.under.map((it) => it.p[1] - boxH(it.e) / 2));
-      p.push(`<text class="badge-label" x="${UNDER_X}" y="${topY - 12}" style="font-size:9.5px">liaison directe // · non protégé</text>`);
+    if (underAcIn.length) {
+      const topY = Math.min(...underAcIn.map((it) => it.p[1] - boxH(it.e) / 2));
+      p.push(`<text class="badge-label" x="${UNDER_X}" y="${topY - 4}" style="font-size:9.5px">${L('direct link // · unprotected', 'liaison directe // · non protégé')}</text>`);
     } else {
-      p.push(`<text class="badge-label" x="${UNDER_X}" y="426" style="font-size:9.5px">liaison directe //</text>`);
+      p.push(`<text class="badge-label" x="${UNDER_X}" y="426" style="font-size:9.5px">${L('direct link //', 'liaison directe //')}</text>`);
     }
-  } else if (assigned.under.length) {
-    const topY = Math.min(...assigned.under.map((it) => it.p[1] - boxH(it.e) / 2));
-    p.push(`<text class="badge-label" x="${UNDER_X}" y="${topY - 12}" style="font-size:9.5px">maison / auxiliaire sur AC in</text>`);
   }
 
   // ---- Boîtes des entités (slots fixes) ----
@@ -1064,33 +1276,78 @@ function renderSvg(scene) {
     const fullName = String(e.name || '');
     const shortName = fullName.length > 17 ? `${fullName.slice(0, 16)}…` : fullName;
     const fs = shortName.length > 15 ? 10 : shortName.length > 13 ? 11 : shortName.length > 11 ? 12 : 14;
-    if (e.phases) {
-      const rows = e.phases.map((ph, i) =>
-        `<text class="box-sub" x="${x + 36}" y="${top + 55 + i * 18}" style="font-size:10px">${ph.l}</text>` +
-        `<text class="box-value" x="${x + w - 10}" y="${top + 55 + i * 18}" text-anchor="end" fill="${c}" style="font-size:13px">${fp(ph.w)}</text>`
-      ).join('');
+    const wide = wideBox(e);
+    const baseH = e.phases ? H_TRI : H_MONO;
+    const mText = wide ? globalMetricsText(e) : null;
+    const metricsBox = mText
+      ? `
+        <line class="divider" x1="${x + 12}" y1="${top + baseH + 3}" x2="${x + w - 12}" y2="${top + baseH + 3}"/>
+        <text class="inv-source" x="${x + 14}" y="${top + baseH + 17}" style="font-size:10px;font-weight:600">AC</text>
+        <text class="inv-source" x="${x + w - 12}" y="${top + baseH + 17}" text-anchor="end" style="font-size:10px;fill:var(--text)">${escapeXml(mText)}</text>`
+      : '';
+    const nLines = !wide && !e.phases ? narrowMonoMetricLines(e) : [];
+    const narrowMonoBox = nLines.length
+      ? `<line class="divider" x1="${x + 12}" y1="${top + baseH + 3}" x2="${x + w - 12}" y2="${top + baseH + 3}"/>`
+        + nLines.map((ln, i) =>
+          `<text class="inv-source" x="${x + w - 10}" y="${top + baseH + 17 + i * 14}" text-anchor="end" style="font-size:9.5px;fill:var(--text)">${escapeXml(ln)}</text>`).join('')
+      : '';
+    // Tuile large sous Maison sans phases (ex. Essentielles mono avec mesures) :
+    // même format que la Maison — détail dans la tuile, puis Total en bas.
+    if (wide && mText) {
       return `
         <rect class="box" x="${x}" y="${top}" width="${w}" height="${h}" rx="12"/>
-        <g transform="translate(${x + 12},${top + 8})">${icon(e.kind, 16, c)}</g>
+        <g transform="translate(${x + 10},${top + 8})">${icon(e.kind, 16, c)}</g>
         <text class="box-title" x="${x + 32}" y="${top + 22}" style="font-size:${fs}px">${shortName}</text>
-        <text class="box-sub" x="${x + 32}" y="${top + 37}">${SUBS[e.kind]}</text>
+        <text class="box-sub" x="${x + 32}" y="${top + 37}">${SUBS[e.kind][lang === 'fr' ? 1 : 0]}</text>
+        <text class="inv-source" x="${x + 10}" y="${top + 55}" style="font-size:10px;font-weight:600">AC</text>
+        <text class="box-value" x="${x + w - 10}" y="${top + 55}" text-anchor="end" style="font-size:10.5px;fill:var(--text)">${escapeXml(mText)}</text>
+        <line class="divider" x1="${x + 12}" y1="${top + 70}" x2="${x + w - 12}" y2="${top + 70}"/>
+        <text class="inv-total-label" x="${x + 14}" y="${top + 88}" style="font-size:12px">Total</text>
+        <text class="box-value" x="${x + w - 10}" y="${top + 88}" text-anchor="end" fill="${c}" style="font-size:13px">${fp(e.w)}</text>`;
+    }
+    if (e.phases) {
+      const narrow = !wide && !!e.metrics;
+      const step = narrow ? 27 : 18;
+      const rows = e.phases.map((ph, i) => {
+        const yRow = top + 55 + i * step;
+        if (narrow) {
+          const pVal = Array.isArray(e.metrics.power) ? metricValAt(e.metrics.power, i) : ph.w;
+          const mLine = narrowPhaseLine(e, i);
+          return `<text class="box-sub" x="${x + 10}" y="${yRow}" style="font-size:10px">${ph.l}</text>` +
+            `<text class="box-value" x="${x + w - 10}" y="${yRow}" text-anchor="end" fill="${c}" style="font-size:12.5px">${fp(pVal)}</text>` +
+            `<text class="box-value" x="${x + w - 10}" y="${yRow + 13}" text-anchor="end" fill="${c}" style="font-size:9.5px">${mLine ? escapeXml(mLine) : ''}</text>`;
+        }
+        const pm = phaseMetricText(e, i);
+        const valueEl = pm
+          ? `<text class="box-value" x="${x + w - 10}" y="${yRow}" text-anchor="end" fill="${c}" style="font-size:10.5px">${escapeXml(pm)}</text>`
+          : `<text class="box-value" x="${x + w - 10}" y="${yRow}" text-anchor="end" fill="${c}" style="font-size:13px">${fp(ph.w)}</text>`;
+        return `<text class="box-sub" x="${x + 10}" y="${yRow}" style="font-size:10px">${ph.l}</text>` + valueEl;
+      }).join('');
+      const off = narrow ? NARROW_PHASE_METRICS_H : 0;
+      const divLineY = top + 101 + off;
+      const totalRowY = top + 120 + off;
+      return `
+        <rect class="box" x="${x}" y="${top}" width="${w}" height="${h}" rx="12"/>
+        <g transform="translate(${x + 10},${top + 8})">${icon(e.kind, 16, c)}</g>
+        <text class="box-title" x="${x + 32}" y="${top + 22}" style="font-size:${fs}px">${shortName}</text>
+        <text class="box-sub" x="${x + 32}" y="${top + 37}">${SUBS[e.kind][lang === 'fr' ? 1 : 0]}</text>
         ${rows}
-        <line class="divider" x1="${x + 12}" y1="${top + 101}" x2="${x + w - 12}" y2="${top + 101}"/>
-        <text class="inv-total-label" x="${x + 36}" y="${top + 120}" style="font-size:12px">Total</text>
-        <text class="box-value" x="${x + w - 10}" y="${top + 120}" text-anchor="end" fill="${c}" style="font-size:13px">${fp(e.w)}</text>`;
+        <line class="divider" x1="${x + 12}" y1="${divLineY}" x2="${x + w - 12}" y2="${divLineY}"/>
+        <text class="inv-total-label" x="${x + 14}" y="${totalRowY}" style="font-size:12px">Total</text>
+        <text class="box-value" x="${x + w - 10}" y="${totalRowY}" text-anchor="end" fill="${c}" style="font-size:13px">${fp(e.w)}</text>${metricsBox}`;
     }
     return `
       <rect class="box" x="${x}" y="${top}" width="${w}" height="${h}" rx="12"/>
-      <g transform="translate(${x + 12},${top + 8})">${icon(e.kind, 16, c)}</g>
+      <g transform="translate(${x + 10},${top + 8})">${icon(e.kind, 16, c)}</g>
       <text class="box-title" x="${x + 32}" y="${top + 22}" style="font-size:${fs}px">${shortName}</text>
-      <text class="box-value" x="${x + 32}" y="${top + 42}" fill="${c}" style="font-size:14px">${fp(e.w)}</text>
-      <text class="box-sub" x="${x + 32}" y="${top + 57}">${SUBS[e.kind]}</text>`;
+      <text class="box-sub" x="${x + 32}" y="${top + 37}">${SUBS[e.kind][lang === 'fr' ? 1 : 0]}</text>
+      <text class="box-value" x="${x + 10}" y="${top + 57}" fill="${c}" style="font-size:14px">${fp(e.w)}</text>${metricsBox || narrowMonoBox}`;
   };
   for (const z of ['in1', 'in2', 'out1', 'out2', 'under']) {
     for (const it of assigned[z]) {
       const [x, y, mode] = it.p;
-      const w = BOX_W;
-      const bx = x; // LEFT_X / RIGHT_X / UNDER_X
+      const w = boxW(it.e);
+      const bx = x - (w - BOX_W) / 2; // LEFT_X / RIGHT_X / UNDER_X (zone centrée)
       boxLayer.push(entityBox(it.e, bx, y, w, boxH(it.e)));
     }
   }
@@ -1125,9 +1382,10 @@ function renderSvg(scene) {
     const x = topX.battery, y = TOP.y, w = TOP.w;
     const single = batteries.length === 1;
     const socB = batteries.find((b) => b.soc !== null && b.soc !== undefined);
+    const socText = socB ? `SOC ${Math.round(socB.soc)}${L('%', ' %')}` : '';
     const sub = single
-      ? (socB ? `SOC ${Math.round(socB.soc)} %` : 'Batterie')
-      : `${batteries.length} unités${socB ? ` · ${Math.round(socB.soc)} %` : ''}`;
+      ? (socB ? socText : L('Battery', 'Batterie'))
+      : `${batteries.length} ${L('units', 'unités')}${socB ? ` · ${socText}` : ''}`;
     const y0 = y + 54 + (4 - batteries.length) * 8;
     const body = batteries.map((b, i) =>
       `<text class="box-sub" x="${x + 10}" y="${y0 + i * 15}" style="font-size:10px">${escapeXml(shortRow(b.name))}</text>` +
@@ -1135,7 +1393,7 @@ function renderSvg(scene) {
     ).join('') + topTotal(x, y, w, COLORS.battery, batDisplayTotal);
     boxLayer.push(`<rect class="box" x="${x}" y="${y}" width="${w}" height="${TOP.h}" rx="12"/>
       <g transform="translate(${x + 10},${y + 10})">${icon('battery', 16, COLORS.battery)}</g>
-      <text class="box-title" x="${x + 32}" y="${y + 24}" style="font-size:14px">Batterie</text>
+      <text class="box-title" x="${x + 32}" y="${y + 24}" style="font-size:14px">${L('Battery', 'Batterie')}</text>
       <text class="box-sub" x="${x + 32}" y="${y + 40}">${sub}</text>
       ${body}`);
   }
@@ -1149,73 +1407,78 @@ function renderSvg(scene) {
     const total = topTotal(x, y, w, AUXDC, auxDisplayTotal);
     boxLayer.push(`<rect class="box" x="${x}" y="${y}" width="${w}" height="${TOP.h}" rx="12"/>
       <g transform="translate(${x + 10},${y + 10})">${icon('generator', 16, AUXDC)}</g>
-      <text class="box-title" x="${x + 32}" y="${y + 24}" style="font-size:12.5px">Auxiliaire DC</text>
+      <text class="box-title" x="${x + 32}" y="${y + 24}" style="font-size:12.5px">${L('DC auxiliary', 'Auxiliaire DC')}</text>
       <text class="box-sub" x="${x + 32}" y="${y + 40}">DC</text>
       ${rows}
       ${total}`);
   }
 
   // ---- Bloc MultiPlus (hauteur fixe = tri, ports à y fixes) ----
-  const rows = labels.map((l, i) =>
-    `<text class="inv-row-label" x="${INV.x + 18}" y="${INV.y + 92 + i * 22}">${l}</text>` +
-    `<text class="inv-row-value" x="${INV.x + INV.w - 18}" y="${INV.y + 92 + i * 22}" text-anchor="end">${fp(scene.victron.rows[i])}</text>`
-  ).join('');
-  const divY = INV.y + 80 + labels.length * 22;
-  const totalY = divY + 20;
-  const topoTag = parallel ? 'parallèle' : 'série';
+  // Format « Maison » : détail (phases, mesures, source) dans la tuile, puis
+  // séparateur et Total en bas du bloc.
+  const labelsN = labels.length;
+  const rowStart = INV.y + (labelsN > 1 ? 84 : 90);
+  const rowStep = labelsN > 1 ? 16.5 : 0;
+  const rows = labels.map((l, i) => {
+    const y = (rowStart + i * rowStep).toFixed(1);
+    const fs = labelsN > 1 ? ' style="font-size:13px"' : '';
+    return `<text class="inv-row-label" x="${INV.x + 10}" y="${y}">${l}</text>` +
+      `<text class="inv-row-value" x="${INV.x + INV.w - 10}" y="${y}" text-anchor="end"${fs}>${fp(scene.victron.rows[i])}</text>`;
+  }).join('');
+  const divY = INV.y + 180;
+  const totalY = INV.y + 202;
+  const topoTag = parallel ? L('parallel', 'parallèle') : L('series', 'série');
   const u = VICTRON[scene.victron.mode];
   const nominal = scene.victron.nominal ? ` · ${labels.length}×${scene.victron.nominal} kVA` : '';
   const sourceText = gridSourceText(scene);
-  const fmtNum = (v, dec) => Number(v).toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }).replace('-', '−');
+  // Titre du bloc onduleur : « Onduleur central » par défaut, personnalisable via inverter.title.
+  const invTitleRaw = String(scene.victron.title || L('Central Inverter', 'Onduleur central')).trim() || L('Central Inverter', 'Onduleur central');
+  const invTitle = invTitleRaw.length > 22 ? `${invTitleRaw.slice(0, 21)}…` : invTitleRaw;
+  const invTitleFs = invTitle.length > 16 ? 12.5 : invTitle.length > 12 ? 15 : 17;
   const metricLine = (label, m, keys) => {
-    if (!m) return null;
-    const parts = [];
-    for (const [k, unit, dec] of keys) {
-      if (m[k] === null || m[k] === undefined) continue;
-      parts.push(k === 'power' ? fp(m[k]).replace(' ', '') : `${fmtNum(m[k], dec)}${unit}`);
-    }
-    return parts.length ? { label, text: parts.join(' · ') } : null;
+    const text = metricText(m, keys, fp, lang);
+    return text ? { label, text } : null;
   };
   const vMetrics = (scene.victron && scene.victron.metrics) || {};
   const metricLines = [
     metricLine('DC', vMetrics.dc, [['voltage', 'V', 1], ['current', 'A', 1], ['power', 'W', 0]]),
-    metricLine('AC out', vMetrics.ac, [['voltage', 'V', 0], ['current', 'A', 1], ['power', 'W', 0], ['frequency', 'Hz', 1]]),
-    metricLine('AC in', vMetrics.ac_in, [['voltage', 'V', 0], ['current', 'A', 1], ['power', 'W', 0], ['frequency', 'Hz', 1]]),
+    metricLine('AC out', vMetrics.ac, AC_METRIC_KEYS),
+    metricLine('AC in', vMetrics.ac_in, AC_METRIC_KEYS),
   ].filter(Boolean);
-  const sourceY = INV.y + INV.h - 12;
+  const sourceY = INV.y + 170;
   let metricsSvg = '';
   if (metricLines.length) {
-    const top = totalY + 8;
-    const bottom = sourceY - 11;
+    const top = INV.y + (labelsN > 1 ? 124 : 106);
+    const bottom = INV.y + 160;
     const gap = bottom - top;
     if (gap > 8) {
       const n = metricLines.length;
-      const spacing = Math.min(17, gap / n);
-      const font = Math.max(7.5, Math.min(10.5, spacing * 0.74));
+      const spacing = Math.min(16, gap / n);
+      const font = Math.max(8, Math.min(10.5, spacing * 0.78));
       const y0 = top + (gap - (n - 1) * spacing) / 2 + font * 0.35;
       metricsSvg = metricLines.map((l, i) => {
         const y = (y0 + i * spacing).toFixed(1);
-        return `<text class="inv-source" x="${INV.x + 18}" y="${y}" style="font-size:${font.toFixed(1)}px;font-weight:600">${l.label}</text>` +
-          `<text class="inv-source" x="${INV.x + INV.w - 18}" y="${y}" text-anchor="end" style="font-size:${font.toFixed(1)}px;fill:var(--text)">${escapeXml(l.text)}</text>`;
+        return `<text class="inv-source" x="${INV.x + 14}" y="${y}" style="font-size:${font.toFixed(1)}px;font-weight:600">${l.label}</text>` +
+          `<text class="inv-source" x="${INV.x + INV.w - 12}" y="${y}" text-anchor="end" style="font-size:${font.toFixed(1)}px;fill:var(--text)">${escapeXml(l.text)}</text>`;
       }).join('');
     }
   }
   boxLayer.push(`
     <rect class="inv" x="${INV.x}" y="${INV.y}" width="${INV.w}" height="${INV.h}" rx="14"/>
-    <g transform="translate(${INV.x + 18},${INV.y + 18})">${icon('inverter', 20, COLORS.inverter)}</g>
-    <text class="inv-title" x="${INV.x + 46}" y="${INV.y + 33}">MultiPlus</text>
-    <text class="inv-cfg" x="${INV.x + 46}" y="${INV.y + 51}">${topoTag} · ${u.tag}${nominal}</text>
-    <line class="divider" x1="${INV.x + 18}" y1="${INV.y + 68}" x2="${INV.x + INV.w - 18}" y2="${INV.y + 68}"/>
+    <g transform="translate(${INV.x + 10},${INV.y + 19})">${icon('inverter', 16, COLORS.inverter)}</g>
+    <text class="inv-title" x="${INV.x + 32}" y="${INV.y + 33}"${invTitleFs === 17 ? '' : ` style="font-size:${invTitleFs}px"`}>${escapeXml(invTitle)}</text>
+    <text class="inv-cfg" x="${INV.x + 32}" y="${INV.y + 51}">${topoTag} · ${u.tag[lang === 'fr' ? 1 : 0]}${nominal}</text>
+    <line class="divider" x1="${INV.x + 12}" y1="${INV.y + 68}" x2="${INV.x + INV.w - 12}" y2="${INV.y + 68}"/>
     ${rows}
-    <line class="divider" x1="${INV.x + 18}" y1="${divY}" x2="${INV.x + INV.w - 18}" y2="${divY}"/>
-    <text class="inv-total-label" x="${INV.x + 18}" y="${totalY}">Total</text>
-    <text class="inv-total-value" x="${INV.x + INV.w - 18}" y="${totalY}" text-anchor="end">${fp(scene.victron.total)}</text>
     ${metricsSvg}
-    <text class="inv-source" x="${INV.x + 18}" y="${sourceY}">Source : ${sourceText}</text>
+    <text class="inv-source" x="${INV.x + 14}" y="${sourceY}">${L('Source:', 'Source :')} ${sourceText}</text>
+    <line class="divider" x1="${INV.x + 12}" y1="${divY}" x2="${INV.x + INV.w - 12}" y2="${divY}"/>
+    <text class="inv-total-label" x="${INV.x + 14}" y="${totalY}">Total</text>
+    <text class="inv-total-value" x="${INV.x + INV.w - 10}" y="${totalY}" text-anchor="end">${fp(scene.victron.total)}</text>
     ${assigned.in2.length ? `<circle cx="${INV.x}" cy="${PORT_UP}" r="4" fill="${COLORS.generator}"/>` : ''}
     ${acIn1.length ? `<circle cx="${INV.x}" cy="${PORT_LOW}" r="4" fill="${COLORS.grid}"/>` : ''}
     ${assigned.out2.length ? `<circle cx="${INV.x + INV.w}" cy="${PORT_UP}" r="4" fill="${COLORS.house}"/>` : ''}
-    ${assigned.out1.length ? `<circle cx="${INV.x + INV.w}" cy="${PORT_LOW}" r="4" fill="${COLORS.house}"/>` : ''}
+    ${acOut1.length ? `<circle cx="${INV.x + INV.w}" cy="${PORT_LOW}" r="4" fill="${COLORS.house}"/>` : ''}
     ${hasDc ? `<circle cx="${INV.cx}" cy="${INV.y}" r="4" fill="${COLORS.battery}"/>` : ''}`);
 
   p.push(...boxLayer);
@@ -1274,12 +1537,17 @@ function patchSvgValues(svg, data) {
 }
 
 function gridSourceText(scene) {
+  const lang = cardLang(scene.lang);
+  const L = (en, fr) => TX(lang, en, fr);
   const grid = scene.acIn1.find((e) => e.kind === 'grid');
   const parts = [];
-  if (grid) parts.push(grid.w < 0 ? 'Réseau (export)' : grid.w > 0 ? 'Réseau (import)' : 'Réseau');
-  if (scene.hasGenerator) parts.push('Groupe');
+  if (grid) {
+    const name = L('Grid', 'Réseau');
+    parts.push(grid.w < 0 ? L(`${name} (export)`, `${name} (export)`) : grid.w > 0 ? L(`${name} (import)`, `${name} (import)`) : name);
+  }
+  if (scene.hasGenerator) parts.push(L('Generator', 'Groupe'));
   if (parts.length) return parts.join(' + ');
-  return scene.batteries && scene.batteries.length ? 'Batterie' : '—';
+  return scene.batteries && scene.batteries.length ? L('Battery', 'Batterie') : '—';
 }
 
 /* ------------------------------------------------------------------ */
@@ -1520,6 +1788,10 @@ const EDITOR_STYLES = `
   .hint { font-size: 11.5px; color: var(--fc-muted); line-height: 1.35; }
   .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; align-items: start; }
   .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; align-items: start; }
+  .phase-stack { display: flex; flex-direction: column; gap: 8px; }
+  .phase-stack > * { min-width: 0; }
+  .metrics-phase-list { display: flex; flex-direction: column; gap: 10px; }
+  .metrics-phase { display: flex; flex-direction: column; gap: 6px; }
 
   .inp { width: 100%; height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--fc-border); background: var(--fc-card); color: var(--fc-text); font: inherit; outline: none; }
   .inp::placeholder { color: var(--fc-muted); opacity: .75; }
@@ -1590,6 +1862,194 @@ const EDITOR_STYLES = `
 `;
 
 let uiUid = 0;
+let UI_LANG = 'en';
+
+// Traductions de l'éditeur : les libellés sources sont en français, la langue
+// par défaut de l'interface est l'anglais ; `lang: fr` réaffiche le français.
+const UI_EN = {
+  'Supprimer': 'Delete',
+  'Nom affiché': 'Display name',
+  'Nom affiché (name)': 'Display name (name)',
+  'Entité': 'Entity',
+  'Entité unique': 'Single entity',
+  'Triphasé L1 · L2 · L3': 'Three-phase L1 · L2 · L3',
+  'Total (optionnel)': 'Total (optional)',
+  'Inverser le signe': 'Invert sign',
+  'invert : inverse le signe du capteur (valeur affichée et flux)': 'invert: flips the sensor sign (displayed value and flow)',
+  'Affichage par défaut selon la zone (mono / tri)': 'Default display according to zone (single-phase / three-phase)',
+  'Par phase': 'Per phase',
+  'phases: true — forcer L1 / L2 / L3 (un capteur unique est réparti également)': 'phases: true — force L1 / L2 / L3 (a single sensor is split evenly)',
+  'Unique': 'Single',
+  'phases: false — forcer une valeur unique (total)': 'phases: false — force a single value (total)',
+  'Phases': 'Phases',
+  'Mesures électriques (AC)': 'Electrical measurements (AC)',
+  'Tension (V)': 'Voltage (V)',
+  'Courant (A)': 'Current (A)',
+  'Puissance (W)': 'Power (W)',
+  'Fréquence (Hz)': 'Frequency (Hz)',
+  'Mode « Globales » : une entité par grandeur. Mode « Par phase » : une entité par phase (L1/L2/L3) ; une entité unique est appliquée à chaque phase.': 'Global mode: one entity per measurement. Per-phase mode: one entity per phase (L1/L2/L3); a single entity is applied to each phase.',
+  'Mesures électriques': 'Electrical measurements',
+  'Globales': 'Global',
+  'Par phase (L1 · L2 · L3)': 'Per phase (L1 · L2 · L3)',
+  'Ajouter': 'Add',
+  'Élément': 'Item',
+  'Charge': 'Load',
+  'Ajouter une charge': 'Add a load',
+  'Jusqu’à 4 trackers · + production': 'Up to 4 trackers · + production',
+  'Ajouter un tracker': 'Add a tracker',
+  'Jusqu’à 4 batteries · + charge, − décharge (convention Victron)': 'Up to 4 batteries · + charging, − discharging (Victron convention)',
+  'Batterie': 'Battery',
+  'Ajouter une batterie': 'Add a battery',
+  'Entrée': 'Input',
+  'Jusqu’à 4 entrées · + prélève sur le bus DC, − injecte dans le bus': 'Up to 4 inputs · + draws from the DC bus, − injects into the bus',
+  'Ajouter une entrée': 'Add an input',
+  'SOC (optionnel)': 'SOC (optional)',
+  'Inverser le signe (invert)': 'Invert sign (invert)',
+  'Inverser le flux seul (reverse)': 'Reverse flow only (reverse)',
+  'Total optionnel : surcharge la somme des lignes (ligne Total et bilan DC) si défini.': 'Optional total: overrides the sum of rows (Total row and DC balance) when set.',
+  'Flux énergie': 'Energy flow',
+  'Afficher le titre au-dessus du schéma': 'Show title above the diagram',
+  'Titre de la carte': 'Card title',
+  'Affiché seulement si l’en-tête est activé.': 'Shown only when the header is enabled.',
+  'En-tête (show_header)': 'Header (show_header)',
+  'Langue de la carte': 'Card language',
+  'Langue par défaut : anglais. Français disponible avec lang: fr.': 'Default language: English. French available with lang: fr.',
+  'Afficher les libellés AC IN / AC OUT': 'Show AC IN / AC OUT labels',
+  'Libellés des bus AC (show_bus_labels)': 'AC bus labels (show_bus_labels)',
+  'Afficher les valeurs nettes des bus AC': 'Show AC bus net values',
+  'Valeurs nettes des bus AC (show_net_values)': 'AC bus net values (show_net_values)',
+  'Système AC (system)': 'AC system (system)',
+  'Zones AC IN, Maison (protégée ou non), AC OUT 2 et onduleur PV AC IN : mono ou triphasé.': 'AC IN, House (protected or not), AC OUT 2 and PV inverter on AC IN zones: single-phase or three-phase.',
+  'Bloc onduleur (victron)': 'Inverter block (victron)',
+  'Lignes du bloc onduleur : P (mono) ou L1 / L2 / L3 (tri).': 'Inverter block rows: P (single-phase) or L1 / L2 / L3 (three-phase).',
+  'Côté AC OUT 1 (acout1)': 'AC OUT 1 side (acout1)',
+  'Côté AC OUT 2 (acout2)': 'AC OUT 2 side (acout2)',
+  'Auxiliaires, charges et onduleur PV sur AC OUT 2 (par défaut : suit le système AC).': 'Auxiliaries, loads and PV inverter on AC OUT 2 (defaults to the AC system).',
+  'La tuile Maison reste toujours sous l’Onduleur. Choisissez son raccordement : AC OUT 1, AC OUT 2 ou AC IN ; le flux suit le bus sélectionné.': 'The House tile always stays under the inverter. Choose its connection: AC OUT 1, AC OUT 2 or AC IN; the flow follows the selected bus.',
+  'Valeurs, mesures et raccordement de la Maison (bus AC OUT 1, AC OUT 2 ou AC IN).': 'House values, measurements and connection (AC OUT 1, AC OUT 2 or AC IN bus).',
+  'Valeurs, mesures et raccordement de la Maison (AC OUT 1, AC OUT 2 ou AC IN)': 'House values, measurements and connection (AC OUT 1, AC OUT 2 or AC IN)',
+  'Nom affiché de la sortie': 'Output display name',
+  'Nom affiché sur la carte (par défaut « AC OUT 1 »).': 'Name shown on the card (default "AC OUT 1").',
+  'Nom affiché sur la carte (par défaut « AC OUT 2 »).': 'Name shown on the card (default "AC OUT 2").',
+  'Onduleur PV et charges de la sortie AC OUT 1': 'PV inverter and loads on AC OUT 1 output',
+  'Onduleur PV et charges de la sortie AC OUT 2': 'PV inverter and loads on AC OUT 2 output',
+  'Charges sur la sortie AC OUT 1.': 'Loads on AC OUT 1 output.',
+  'Charges sur la sortie AC OUT 2.': 'Loads on AC OUT 2 output.',
+  'Charges AC OUT 1 (out1)': 'AC OUT 1 loads (out1)',
+  'Charges AC OUT 2 (out2)': 'AC OUT 2 loads (out2)',
+  'Auxiliaires': 'Auxiliary loads',
+  'Charges auxiliaires AC OUT 1 / AC OUT 2 / AC IN': 'Auxiliary loads on AC OUT 1 / AC OUT 2 / AC IN',
+  'Charges auxiliaires libres : choisissez leur raccordement AC OUT 1, AC OUT 2 ou AC IN.': 'Free auxiliary loads: choose their AC OUT 1, AC OUT 2 or AC IN connection.',
+  'Affiche cette charge sous Maison au format Maison.': 'Displays this load under House using the House layout.',
+  'Choisit la sortie AC OUT 1 ou AC OUT 2 qui alimente cette charge.': 'Selects the AC OUT 1 or AC OUT 2 output feeding this load.',
+  'Sortie AC OUT du bas (flux Maison)': 'Bottom AC OUT (House flows)',
+  'Les deux sorties AC OUT sont identiques : celle choisie est placée en bas et alimente la Maison et les charges « Sous Maison ». Ajustez selon votre installation.': 'Both AC OUT outputs are identical: the selected one is placed at the bottom and feeds the House and "Under House" loads. Adjust to your installation.',
+  'Auxiliaires, charges et onduleur PV sur AC OUT 1 (hors entités avec surcharge phases).': 'Auxiliaries, loads and PV inverter on AC OUT 1 (except entities with a phases override).',
+  'Topologie (topo)': 'Topology (topo)',
+  'Série': 'Series',
+  'Parallèle (//)': 'Parallel (//)',
+  'Parallèle : le réseau alimente directement les charges non protégées sous le Victron ; AC OUT 1 devient protégé.': 'Parallel: the grid directly feeds the non-protected loads under the inverter; AC OUT 1 becomes protected.',
+  'Seuil d’affichage kW (kw_threshold, en W)': 'kW display threshold (kw_threshold, in W)',
+  'Les puissances sous ce seuil s’affichent en W, au-dessus en kW. 1000 W par défaut.': 'Powers below this threshold are shown in W, above in kW. Default 1000 W.',
+  'Général': 'General',
+  'Titre, phases, topologie et seuil d’affichage': 'Title, phases, topology and display threshold',
+  'Mono': 'Single-phase',
+  'Tri': 'Three-phase',
+  'Réseau': 'Grid',
+  'Compteur réseau sur AC IN 1 · + import, − export': 'Grid meter on AC IN 1 · + import, − export',
+  'Groupe électrogène': 'Generator',
+  'Groupe · + production': 'Generator · + production',
+  'Entrée (input)': 'Input (input)',
+  'AC IN 1 (avec réseau)': 'AC IN 1 (with grid)',
+  'AC IN 2 (dédié)': 'AC IN 2 (dedicated)',
+  'Onduleur PV (AC IN 1)': 'PV inverter (AC IN 1)',
+  'Onduleur PV AC sur AC IN 1 · + production': 'AC PV inverter on AC IN 1 · + production',
+  'Réseau & AC IN': 'Grid & AC IN',
+  'Réseau, groupe électrogène et onduleur PV sur AC IN 1 / AC IN 2': 'Grid, generator and PV inverter on AC IN 1 / AC IN 2',
+  'La tuile Maison reste toujours sous l’Onduleur. Le raccordement AC OUT 1 (protégée) change uniquement le flux, qui part alors d’AC OUT 1 ; les autres charges AC OUT 1 se gèrent dans la section « AC OUT 1 ».': 'The House tile always stays under the inverter. The AC OUT 1 (protected) connection only changes the flow, which then comes from AC OUT 1; other AC OUT 1 loads are managed in the "AC OUT 1" section.',
+  'Valeurs, mesures et raccordement. La tuile reste sous l’Onduleur ; AC OUT 1 (protégée) change le flux.': 'Values, measurements and connection. The tile stays under the inverter; AC OUT 1 (protected) changes the flow.',
+  'Raccordement (bus)': 'Connection (bus)',
+  'AC OUT 1 (protégée)': 'AC OUT 1 (protected)',
+  'Protégée (sortie AC OUT du bas)': 'Protected (bottom AC OUT output)',
+  'AC IN (non protégée)': 'AC IN (unprotected)',
+  'Mesures électriques Maison (AC)': 'House electrical measurements (AC)',
+  'Bloc élargi à la largeur du MultiPlus (sous le Victron). Mode « Par phase » : une entité par phase (L1/L2/L3) ; une entité unique est appliquée à chaque phase.': 'Tile widened to the MultiPlus width (under the inverter). "Per phase" mode: one entity per phase (L1/L2/L3); a single entity is applied to each phase.',
+  'Maison': 'House',
+  'Valeurs, mesures et raccordement de la Maison (AC IN ou AC OUT 1)': 'House values, measurements and connection (AC IN or AC OUT 1)',
+  'Charges sur la sortie protégée AC OUT 1. La Maison se configure séparément dans la section « Maison ».': 'Loads on the protected AC OUT 1 output. The House is configured separately in the "House" section.',
+  'Auxiliaire 1': 'Auxiliary 1',
+  'Auxiliaire 2': 'Auxiliary 2',
+  'Sous Maison (format Maison)': 'Under House (House format)',
+  'Placement': 'Placement',
+  'Affiche cette charge sous Maison au format Maison (sur la sortie AC OUT placée en bas).': 'Displays this load under House using the House layout (connected to its AC OUT 1 or AC OUT 2 bus).',
+  'Charge auxiliaire · consommation': 'Auxiliary load · consumption',
+  'Onduleur PV (AC OUT 1)': 'PV inverter (AC OUT 1)',
+  'Onduleur PV AC sur AC OUT 1 · + production': 'AC PV inverter on AC OUT 1 · + production',
+  'Charges supplémentaires (out1)': 'Additional loads (out1)',
+  'Remplissent les slots libres d’AC OUT 1, puis débordent en dessous.': 'Fill the free AC OUT 1 slots, then overflow below.',
+  'Charges protégées : auxiliaires, onduleur PV et charges out1': 'Protected loads: auxiliaries, PV inverter and out1 loads',
+  'Charge protégée': 'Protected loads',
+  'Auxiliaires, onduleur PV et charges out1 (sortie protégée)': 'Auxiliaries, PV inverter and out1 loads (protected output)',
+  'Pour placer Auxiliaire 1 ou 2 sur AC OUT 2, choisissez le bus « AC OUT 2 » dans la section « Charge protégée ».': 'To place Auxiliary 1 or 2 on AC OUT 2, choose the "AC OUT 2" bus in the "Protected loads" section.',
+  'Onduleur PV (AC OUT 2)': 'PV inverter (AC OUT 2)',
+  'Onduleur PV AC sur AC OUT 2 · + production': 'AC PV inverter on AC OUT 2 · + production',
+  'Charges AC OUT 2 (out2)': 'AC OUT 2 loads (out2)',
+  'Charges sur la sortie AC OUT 2 optionnelle (non protégée).': 'Loads on the optional AC OUT 2 output (unprotected).',
+  'Charge non protégée': 'Unprotected loads',
+  'Onduleur PV et charges out2 (sortie AC OUT 2 non protégée, optionnelle)': 'PV inverter and out2 loads (optional unprotected AC OUT 2 output)',
+  'Énergie DC (MPPT · Batterie · Auxiliaire DC)': 'DC energy (MPPT · Battery · DC auxiliary)',
+  'Trackers, batteries et entrées DC auxiliaires (4 max chacun), total optionnel': 'Trackers, batteries and DC auxiliary inputs (max 4 each), optional total',
+  'Auxiliaire DC': 'DC auxiliary',
+  'Onduleur': 'Inverter',
+  'Onduleur central': 'Central Inverter',
+  'Titre affiché (inverter.title)': 'Displayed title (inverter.title)',
+  'Par défaut « Onduleur central ». Personnalisez-le si besoin (ex. MultiPlus, Victron, Onduleur principal).': 'Defaults to "Central Inverter". Customize if needed (e.g. MultiPlus, Victron, Main inverter).',
+  'Libellé de la ligne (inverter.row_labels)': 'Row label (inverter.row_labels)',
+  'Libellé ligne L1 (inverter.row_labels)': 'L1 row label (inverter.row_labels)',
+  'Libellé ligne L2 (inverter.row_labels)': 'L2 row label (inverter.row_labels)',
+  'Libellé ligne L3 (inverter.row_labels)': 'L3 row label (inverter.row_labels)',
+  'Par défaut « P ». Personnalisez le libellé affiché à gauche de la valeur.': 'Default "P". Customize the label shown left of the value.',
+  'Par défaut « L1 ». Personnalisez le libellé affiché à gauche de la valeur.': 'Default "L1". Customize the label shown left of the value.',
+  'Par défaut « L2 ». Personnalisez le libellé affiché à gauche de la valeur.': 'Default "L2". Customize the label shown left of the value.',
+  'Par défaut « L3 ». Personnalisez le libellé affiché à gauche de la valeur.': 'Default "L3". Customize the label shown left of the value.',
+  'Par défaut « Onduleur ». Personnalisez-le si besoin (ex. MultiPlus, Victron, Onduleur principal).': 'Defaults to "Inverter". Customize if needed (e.g. MultiPlus, Victron, Main inverter).',
+  'Entité (puissance affichée)': 'Entity (displayed power)',
+  '1 entité': '1 entity',
+  '3 entités (L1 · L2 · L3)': '3 entities (L1 · L2 · L3)',
+  'Valeurs affichées (inverter.values)': 'Displayed values (inverter.values)',
+  'Une entité (mono, ou répartie si tri) ou trois entités par phase.': 'One entity (single-phase, or split when three-phase) or three entities per phase.',
+  'ex. 5': 'e.g. 5',
+  'Total optionnel (inverter.total) : par défaut la somme des lignes.': 'Optional total (inverter.total): defaults to the sum of rows.',
+  'Puissance nominale (inverter.nominal, kVA)': 'Nominal power (inverter.nominal, kVA)',
+  'Affiché « 1×5 kVA » (mono) ou « 3×5 kVA » (tri).': 'Shown as "1×5 kVA" (single-phase) or "3×5 kVA" (three-phase).',
+  'Phases du bloc (inverter.phases)': 'Block phases (inverter.phases)',
+  'Auto (selon victron)': 'Auto (per victron)',
+  'Mesures électriques (DC · AC sortie · AC entrée)': 'Electrical measurements (DC · AC out · AC in)',
+  'DC (batterie / bus)': 'DC (battery / bus)',
+  'AC sortie': 'AC out',
+  'AC entrée': 'AC in',
+  'Titre, valeurs affichées, puissance nominale et mesures DC / AC': 'Title, displayed values, nominal power and DC / AC measurements',
+  'Ancienne clé conservée pour compatibilité : préférez aux1 / aux2.': 'Legacy key kept for compatibility: prefer aux1 / aux2.',
+  'Voiture (ev)': 'Car (ev)',
+  'Ancienne charge « Voiture » (AC OUT 1, ou bus AC IN)': 'Legacy "Car" load (AC OUT 1, or AC IN bus)',
+  'Avancé': 'Advanced',
+  'Clé historique ev (compatibilité)': 'Legacy ev key (compatibility)',
+};
+
+const UI_EN_PATTERNS = [
+  [/^Supprimer (.+)$/, 'Delete $1'],
+  [/^Maximum (\d+) atteint$/, 'Maximum $1 reached'],
+  [/^Seuil (\d+) W$/, 'Threshold $1 W'],
+];
+
+function uiTr(value) {
+  if (typeof value !== 'string' || UI_LANG === 'fr' || !value) return value;
+  if (Object.prototype.hasOwnProperty.call(UI_EN, value)) return UI_EN[value];
+  for (const [re, repl] of UI_EN_PATTERNS) {
+    if (re.test(value)) return value.replace(re, repl);
+  }
+  return value;
+}
 
 function uiEl(tag, attrs, children) {
   const node = document.createElement(tag);
@@ -1597,17 +2057,18 @@ function uiEl(tag, attrs, children) {
     for (const [k, v] of Object.entries(attrs)) {
       if (v === undefined || v === null || v === false) continue;
       if (k === 'class') node.className = v;
-      else if (k === 'text') node.textContent = v;
+      else if (k === 'text') node.textContent = (tag === 'style' || tag === 'script') ? v : uiTr(v);
       else if (k === 'html') node.innerHTML = v;
       else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
       else if (v === true) node.setAttribute(k, '');
+      else if (k === 'title' || k === 'placeholder' || k === 'aria-label') node.setAttribute(k, uiTr(v));
       else node.setAttribute(k, v);
     }
   }
   if (children !== undefined && children !== null) {
     for (const c of Array.isArray(children) ? children : [children]) {
       if (c === undefined || c === null || c === false) continue;
-      node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+      node.appendChild(typeof c === 'string' ? document.createTextNode(uiTr(c)) : c);
     }
   }
   return node;
@@ -1665,7 +2126,7 @@ function uiSegmented(options, value, onChange) {
   const btns = [];
   for (const opt of options) {
     const btn = uiEl('button', { type: 'button', class: 'seg-btn' + (opt.value === value ? ' active' : ''), text: opt.label });
-    if (opt.title) btn.title = opt.title;
+    if (opt.title) btn.title = uiTr(opt.title);
     btn.addEventListener('click', () => {
       if (btn.classList.contains('active')) return;
       for (const b of btns) b.classList.remove('active');
@@ -1725,8 +2186,8 @@ function uiEntityPicker(editor, opts) {
     const picker = document.createElement('ha-entity-picker');
     picker.hass = editor._hass;
     picker.value = value;
-    if (opts.label) picker.label = opts.label;
-    if (opts.helper) picker.helper = opts.helper;
+    if (opts.label) picker.label = uiTr(opts.label);
+    if (opts.helper) picker.helper = uiTr(opts.helper);
     picker.includeDomains = opts.domains || ['sensor', 'input_number', 'number'];
     picker.allowCustomEntity = true;
     picker.addEventListener('value-changed', (e) => {
@@ -1797,16 +2258,19 @@ function uiSpecEditor(editor, opts) {
     { value: 'single', label: 'Entité unique' },
     { value: 'tri', label: 'Triphasé L1 · L2 · L3' },
   ], state.kind, (v) => {
+    if (v === state.kind) return;
+    // On conserve les valeurs déjà saisies dans les deux modes ; on reporte
+    // simplement l'entité unique dans L1 (ou la 1re phase dans l'entité) si
+    // l'autre jeu est encore vide.
+    if (v === 'tri' && state.values.every((x) => !x) && state.entity) state.values[0] = state.entity;
+    if (v === 'single' && !state.entity) state.entity = state.values.find((x) => !!x) || '';
     state.kind = v;
-    state.entity = '';
-    state.values = ['', '', ''];
-    state.total = '';
     renderFields();
     notify(true);
   });
-  const entityHolder = uiEl('div', { class: 'grid3' });
-  const triHolder = uiEl('div', { class: 'grid3' });
-  const totalField = uiEl('div', { class: 'grid2' });
+  const entityHolder = uiEl('div', { class: 'phase-stack' });
+  const triHolder = uiEl('div', { class: 'phase-stack' });
+  const totalField = uiEl('div', { class: 'phase-stack' });
 
   function renderFields() {
     entityHolder.replaceChildren();
@@ -1841,7 +2305,7 @@ function uiSpecEditor(editor, opts) {
   const optsRow = uiEl('div', { class: 'spec-opts' });
   if (opts.invert !== false) {
     const sw = uiSwitch(state.invert, 'Inverser le signe', (v) => { state.invert = v; notify(true); });
-    sw.el.title = 'invert : inverse le signe du capteur (valeur affichée et flux)';
+    sw.el.title = uiTr('invert : inverse le signe du capteur (valeur affichée et flux)');
     optsRow.appendChild(sw.el);
   }
   if (opts.phases !== false) {
@@ -1874,7 +2338,10 @@ function uiWritePowerSpec(config, path, model, extras) {
   const single = model.kind !== 'tri';
   const hasContent = single ? !!model.entity : model.values.every((v) => !!v);
   if (!hasContent) {
-    uiCfgDelete(config, path);
+    // Un bloc sélectionné reste affiché même sans entité (tuile vide « — ») :
+    // on conserve la clé (et ses options bus/mesures éventuelles) au lieu de
+    // supprimer le bloc. La désactivation du bloc, elle, passe par _toggleBlock.
+    uiCfgSet(config, path, Object.keys(out).length ? out : {});
     return;
   }
   if (single) {
@@ -1891,6 +2358,113 @@ function uiWritePowerSpec(config, path, model, extras) {
     if (model.phases !== 'auto') out.phases = model.phases === 'true';
     uiCfgSet(config, path, out);
   }
+}
+
+const AC_METRICS_CFG = {
+  title: 'Mesures électriques (AC)',
+  fields: [['voltage', 'Tension (V)'], ['current', 'Courant (A)'], ['power', 'Puissance (W)'], ['frequency', 'Fréquence (Hz)']],
+  hint: 'Mode « Globales » : une entité par grandeur. Mode « Par phase » : une entité par phase (L1/L2/L3) ; une entité unique est appliquée à chaque phase.',
+};
+
+// Éditeur réutilisable des mesures électriques optionnelles (tension / courant /
+// puissance / fréquence), en mode global (entité unique) ou par phase (3 entités).
+function uiMetricsEditor(editor, cfg, initial, onChange) {
+  const m0 = initial && typeof initial === 'object' && !Array.isArray(initial) ? initial : {};
+  let mode = Object.values(m0).some((v) => Array.isArray(v)) ? 'phase' : 'global';
+  // On conserve les deux jeux de valeurs (global et par phase) pour ne rien
+  // perdre lorsqu'on bascule entre les modes.
+  const state = {};
+  for (const [field] of cfg.fields) {
+    const rawV = m0[field];
+    let global = '';
+    let phase = ['', '', ''];
+    if (Array.isArray(rawV)) {
+      phase = [rawV[0] || '', rawV[1] || '', rawV[2] || ''];
+      global = phase.find((x) => !!x) || '';
+    } else if (rawV) {
+      global = rawV;
+      if (mode === 'phase') phase = [rawV, rawV, rawV];
+    }
+    state[field] = { global, phase };
+  }
+  const value = () => {
+    const m = {};
+    for (const [field] of cfg.fields) {
+      const st = state[field];
+      if (mode === 'phase') {
+        const arr = st.phase.map((x) => x || '');
+        if (arr.some((x) => !!x)) m[field] = arr;
+      } else if (st.global) {
+        m[field] = st.global;
+      }
+    }
+    return Object.keys(m).length ? m : undefined;
+  };
+  const setMode = (next) => {
+    if (next === mode) return;
+    for (const [field] of cfg.fields) {
+      const st = state[field];
+      if (next === 'phase') {
+        if (!st.phase.some((x) => !!x) && st.global) st.phase = [st.global, st.global, st.global];
+      } else if (!st.global) {
+        st.global = st.phase.find((x) => !!x) || '';
+      }
+    }
+    mode = next;
+  };
+  const details = uiEl('details', { class: 'details' });
+  const anyMetric = Object.values(state).some((st) => st.global || st.phase.some((x) => !!x));
+  if (anyMetric) details.setAttribute('open', '');
+  details.appendChild(uiEl('summary', { text: cfg.title || 'Mesures électriques' }));
+  const detailsBody = uiEl('div', { class: 'details-body' });
+  const fieldsHost = uiEl('div', {});
+  const renderFields = () => {
+    fieldsHost.replaceChildren();
+    fieldsHost.appendChild(uiEl('div', { class: 'mini-field' }, [
+      uiEl('span', { class: 'mini-lbl', text: 'Mode' }),
+      uiSegmented([
+        { value: 'global', label: 'Globales' },
+        { value: 'phase', label: 'Par phase (L1 · L2 · L3)' },
+      ], mode, (v) => {
+        setMode(v);
+        renderFields();
+        onChange(true);
+      }),
+    ]));
+    if (mode === 'phase') {
+      const groups = uiEl('div', { class: 'metrics-phase-list' });
+      for (const [field, label] of cfg.fields) {
+        const group = uiEl('div', { class: 'metrics-phase' });
+        group.appendChild(uiEl('div', { class: 'group-title', text: label }));
+        const g = uiEl('div', { class: 'phase-stack' });
+        ['L1', 'L2', 'L3'].forEach((ph, i) => {
+          g.appendChild(uiEntityPicker(editor, {
+            value: state[field].phase[i] || '',
+            label: ph,
+            onValue: (v, immediate) => { state[field].phase[i] = v; onChange(immediate); },
+          }));
+        });
+        group.appendChild(g);
+        groups.appendChild(group);
+      }
+      fieldsHost.appendChild(groups);
+    } else {
+      const grid = uiEl('div', { class: 'phase-stack' });
+      for (const [field, label] of cfg.fields) {
+        grid.appendChild(uiEntityPicker(editor, {
+          value: state[field].global || '',
+          label,
+          onValue: (v, immediate) => { state[field].global = v; onChange(immediate); },
+        }));
+      }
+      fieldsHost.appendChild(grid);
+    }
+  };
+  renderFields();
+  detailsBody.appendChild(fieldsHost);
+  if (cfg.hint) detailsBody.appendChild(uiEl('div', { class: 'note', text: cfg.hint }));
+  details.appendChild(detailsBody);
+  return { el: details, value };
 }
 
 /* ---- Blocs / sections ---- */
@@ -1925,24 +2499,37 @@ function uiBuildPowerBlock(editor, o) {
     const v = rawObj[ex.key];
     extraState[ex.key] = v !== undefined && v !== null && v !== '' ? v : (ex.default !== undefined ? ex.default : '');
   }
+  // Mesures électriques optionnelles (tension / courant / puissance / fréquence).
+  const metricsCfg = o.metrics || null;
+  let metricsEd = null;
   let specEd = null;
   const commit = (immediate) => {
     if (!specEd) return;
     const extras = {};
     for (const ex of o.extras || []) {
+      if (ex.type === 'sw') {
+        extras[ex.key] = extraState[ex.key] ? true : undefined;
+        continue;
+      }
       let v = extraState[ex.key];
       if (typeof v === 'string') v = v.trim();
-      if (!v) continue;
-      if (ex.type === 'seg' && v === ex.default) continue;
+      if (!v || (ex.type === 'seg' && v === ex.default)) {
+        extras[ex.key] = undefined; // supprime la clé si l'option est retirée
+        continue;
+      }
       extras[ex.key] = v;
     }
+    if (metricsCfg) extras.metrics = metricsEd ? metricsEd.value() : undefined;
     editor._applySpec(path, specEd.read(), extras, immediate);
   };
   return uiOptionalBlock(editor, {
     key: o.key, path, title: o.title, hint: o.hint, icon: o.icon, open, placeholder: {},
     body: (host) => {
       for (const ex of o.extras || []) {
-        if (ex.type === 'text') {
+        if (ex.type === 'sw') {
+          const sw = uiSwitch(!!extraState[ex.key], ex.label, (v) => { extraState[ex.key] = v; commit(true); });
+          host.appendChild(uiField(ex.fieldLabel || null, sw.el, ex.hint));
+        } else if (ex.type === 'text') {
           host.appendChild(uiField(ex.label, uiTextInput(extraState[ex.key], {
             placeholder: ex.placeholder || '',
             onValue: (v, immediate) => { extraState[ex.key] = v; commit(immediate); },
@@ -1959,6 +2546,10 @@ function uiBuildPowerBlock(editor, o) {
         onChange: (immediate) => commit(immediate),
       });
       host.appendChild(specEd.el);
+      if (metricsCfg) {
+        metricsEd = uiMetricsEditor(editor, metricsCfg, rawObj.metrics, (immediate) => commit(immediate));
+        host.appendChild(metricsEd.el);
+      }
     },
   });
 }
@@ -1972,34 +2563,42 @@ function uiBuildPowerList(editor, o) {
       spec: item,
       name: obj.name || '',
       extra: typeof item === 'object' && item ? { ...item } : {},
+      metricsEd: null,
     };
   });
+
+  const rowItem = (row) => {
+    if (!row.specEd) return null;
+    const st = row.specEd.read();
+    const name = (row.name || '').trim();
+    const content = st.kind === 'tri' ? st.values.every((v) => !!v) : !!st.entity;
+    if (!content) return null;
+    const out = { ...(row.extra || {}) };
+    delete out.name; delete out.entity; delete out.values; delete out.total; delete out.invert; delete out.phases;
+    if (name) out.name = name;
+    if (o.metrics) {
+      const mv = row.metricsEd ? row.metricsEd.value() : undefined;
+      if (mv) out.metrics = mv; else delete out.metrics;
+    }
+    if (st.kind === 'tri') {
+      out.values = st.values.slice();
+      if (st.total) out.total = st.total;
+      if (st.invert) out.invert = true;
+      if (st.phases !== 'auto') out.phases = st.phases === 'true';
+      return out;
+    }
+    out.entity = st.entity;
+    if (st.invert) out.invert = true;
+    if (st.phases !== 'auto') out.phases = st.phases === 'true';
+    const keys = Object.keys(out);
+    return keys.length === 1 && keys[0] === 'entity' ? out.entity : out;
+  };
 
   const commit = (immediate) => {
     const items = [];
     for (const row of rows) {
-      if (!row.specEd) continue;
-      const st = row.specEd.read();
-      const name = (row.name || '').trim();
-      const content = st.kind === 'tri' ? st.values.every((v) => !!v) : !!st.entity;
-      if (!content) continue;
-      const out = { ...(row.extra || {}) };
-      delete out.name; delete out.entity; delete out.values; delete out.total; delete out.invert; delete out.phases;
-      if (name) out.name = name;
-      if (st.kind === 'tri') {
-        out.values = st.values.slice();
-        if (st.total) out.total = st.total;
-        if (st.invert) out.invert = true;
-        if (st.phases !== 'auto') out.phases = st.phases === 'true';
-        items.push(out);
-      } else {
-        out.entity = st.entity;
-        if (st.invert) out.invert = true;
-        if (st.phases !== 'auto') out.phases = st.phases === 'true';
-        const keys = Object.keys(out);
-        if (keys.length === 1 && keys[0] === 'entity') items.push(out.entity);
-        else items.push(out);
-      }
+      const item = rowItem(row);
+      if (item !== null) items.push(item);
     }
     const cfg = editor._config;
     if (items.length) cfg[key] = items;
@@ -2010,12 +2609,13 @@ function uiBuildPowerList(editor, o) {
   const listHost = uiEl('div', { class: 'list' });
   const addBtn = uiEl('button', { type: 'button', class: 'add-btn' }, [uiIcon('plus', 16), o.addLabel || 'Ajouter']);
   addBtn.addEventListener('click', () => {
-    rows.push({ spec: null, name: '', extra: {}, specEd: null });
+    rows.push({ spec: null, name: '', extra: {}, specEd: null, metricsEd: null });
     renderRows();
   });
 
   function buildRow(row, i) {
-    const title = `${o.itemLabel || 'Élément'} ${i + 1}`;
+    const itemLabel = uiTr(o.itemLabel || 'Élément');
+    const title = `${itemLabel} ${i + 1}`;
     const del = uiEl('button', { type: 'button', class: 'icon-btn danger', title: 'Supprimer', 'aria-label': `Supprimer ${title}` }, [uiIcon('trash', 16)]);
     del.addEventListener('click', () => {
       rows.splice(i, 1);
@@ -2023,7 +2623,7 @@ function uiBuildPowerList(editor, o) {
       commit(true);
     });
     const nameInput = uiTextInput(row.name, {
-      placeholder: `${o.itemLabel || 'Élément'} ${i + 1}`,
+      placeholder: `${itemLabel} ${i + 1}`,
       onValue: (v, immediate) => { row.name = v; commit(immediate); },
     });
     const specEd = uiSpecEditor(editor, {
@@ -2031,11 +2631,53 @@ function uiBuildPowerList(editor, o) {
       onChange: (immediate) => commit(immediate),
     });
     row.specEd = specEd;
-    return uiEl('div', { class: 'item' }, [
+    const parts = [
       uiEl('div', { class: 'item-head' }, [uiEl('span', { class: 'item-title', text: title }), del]),
       uiField('Nom affiché', nameInput),
       specEd.el,
-    ]);
+    ];
+    if (o.busChoice) {
+      const currentBus = key === 'out1' ? 'ac_out1' : 'ac_out2';
+      const targetKey = key === 'out1' ? 'out2' : 'out1';
+      parts.push(uiField('Raccordement (bus)', uiSegmented([
+        { value: 'ac_out1', label: 'AC OUT 1' },
+        { value: 'ac_out2', label: 'AC OUT 2' },
+      ], currentBus, (v) => {
+        if (v === currentBus) return;
+        const moved = rowItem(row);
+        if (moved === null) return;
+        const cfg = editor._config;
+        const remaining = [];
+        for (const r of rows) {
+          if (r === row) continue;
+          const item = rowItem(r);
+          if (item !== null) remaining.push(item);
+        }
+        if (remaining.length) cfg[key] = remaining;
+        else delete cfg[key];
+        const target = Array.isArray(cfg[targetKey]) ? cfg[targetKey].slice() : [];
+        target.push(moved);
+        cfg[targetKey] = target;
+        editor._sectionState.set(targetKey === 'out1' ? 'acout1' : 'acout2', false);
+        editor._render();
+        editor._emit();
+      }), 'Choisit la sortie AC OUT 1 ou AC OUT 2 qui alimente cette charge.'));
+    }
+    if (o.underOption) {
+      const sw = uiSwitch(!!(row.extra && row.extra.under), 'Sous Maison (format Maison)', (v) => {
+        if (!row.extra) row.extra = {};
+        if (v) row.extra.under = true; else delete row.extra.under;
+        commit(true);
+      });
+      parts.push(uiField('Placement', sw.el, 'Affiche cette charge sous Maison au format Maison.'));
+    }
+    if (o.metrics) {
+      const rawMetrics = row.spec && typeof row.spec === 'object' && !Array.isArray(row.spec) ? row.spec.metrics : null;
+      const metricsEd = uiMetricsEditor(editor, o.metrics, rawMetrics, (immediate) => commit(immediate));
+      row.metricsEd = metricsEd;
+      parts.push(metricsEd.el);
+    }
+    return uiEl('div', { class: 'item' }, parts);
   }
 
   function renderRows() {
@@ -2132,7 +2774,7 @@ function uiBuildDcBlock(editor, o) {
   });
 
   function buildRow(row, i) {
-    const title = `${o.rowLabel} ${i + 1}`;
+    const title = `${uiTr(o.rowLabel)} ${i + 1}`;
     const del = uiEl('button', { type: 'button', class: 'icon-btn danger', title: 'Supprimer', 'aria-label': `Supprimer ${title}` }, [uiIcon('trash', 16)]);
     del.addEventListener('click', () => {
       rows.splice(i, 1);
@@ -2143,7 +2785,7 @@ function uiBuildDcBlock(editor, o) {
       placeholder: `${o.namePrefix}${i + 1}`,
       onValue: (v, immediate) => { row.name = v; commit(immediate); },
     });
-    const grid = uiEl('div', { class: 'grid2' }, [
+    const grid = uiEl('div', { class: 'phase-stack' }, [
       uiField('Nom affiché', nameInput),
       uiEntityPicker(editor, {
         value: row.entity,
@@ -2174,7 +2816,7 @@ function uiBuildDcBlock(editor, o) {
     listHost.replaceChildren();
     rows.forEach((row, i) => listHost.appendChild(buildRow(row, i)));
     addBtn.disabled = rows.length >= o.max;
-    addBtn.title = addBtn.disabled ? `Maximum ${o.max} atteint` : '';
+    addBtn.title = addBtn.disabled ? uiTr(`Maximum ${o.max} atteint`) : '';
   }
   renderRows();
 
@@ -2226,6 +2868,21 @@ function uiSection(editor, o) {
 function uiBuildGeneral(editor) {
   const c = editor._config;
   const body = [];
+  const langVal = (c.lang === 'fr' || c.language === 'fr') ? 'fr' : 'en';
+  body.push(uiField('Langue de la carte', uiSegmented([
+    { value: 'en', label: 'English' },
+    { value: 'fr', label: 'Français' },
+  ], langVal, (v) => {
+    if (v === 'fr') {
+      editor._config.lang = 'fr';
+      delete editor._config.language;
+    } else {
+      delete editor._config.lang;
+      delete editor._config.language;
+    }
+    editor._render();
+    editor._emit();
+  }), 'Langue par défaut : anglais. Français disponible avec lang: fr.'));
 
   const titleInput = uiTextInput(c.title !== undefined ? c.title : '', {
     placeholder: 'Flux énergie',
@@ -2245,6 +2902,21 @@ function uiBuildGeneral(editor) {
     uiField('En-tête (show_header)', headerSw.el),
   ]));
 
+  const busLabelsSw = uiSwitch(c.show_bus_labels !== false, 'Afficher les libellés AC IN / AC OUT', (v) => {
+    if (v) delete editor._config.show_bus_labels;
+    else editor._config.show_bus_labels = false;
+    editor._emit();
+  });
+  const netValuesSw = uiSwitch(c.show_net_values !== false, 'Afficher les valeurs nettes des bus AC', (v) => {
+    if (v) delete editor._config.show_net_values;
+    else editor._config.show_net_values = false;
+    editor._emit();
+  });
+  body.push(uiEl('div', { class: 'phase-stack' }, [
+    uiField('Libellés des bus AC (show_bus_labels)', busLabelsSw.el),
+    uiField('Valeurs nettes des bus AC (show_net_values)', netValuesSw.el),
+  ]));
+
   const phaseField = (label, key, hint) => uiField(label, uiSegmented([
     { value: 'mono', label: 'Mono' },
     { value: 'tri', label: 'Tri' },
@@ -2253,18 +2925,27 @@ function uiBuildGeneral(editor) {
     else editor._config[key] = v;
     editor._emit();
   }), hint);
-  body.push(phaseField('Système AC (system)', 'system', 'Zones AC IN, AC OUT 2 et onduleur PV AC IN : mono ou triphasé.'));
-  body.push(phaseField('Bloc MultiPlus (victron)', 'victron', 'Lignes du bloc onduleur : P (mono) ou L1 / L2 / L3 (tri).'));
-  body.push(phaseField('Côté AC OUT 1 (acout1)', 'acout1', 'Maison protégée, auxiliaires et charges sur AC OUT 1.'));
-
-  body.push(uiField('Topologie (topo)', uiSegmented([
-    { value: 'serie', label: 'Série' },
-    { value: 'parallele', label: 'Parallèle (//)' },
-  ], c.topo === 'parallele' ? 'parallele' : 'serie', (v) => {
-    if (v === 'serie') delete editor._config.topo;
-    else editor._config.topo = v;
+  body.push(phaseField('Système AC (system)', 'system', 'Zones AC IN, Maison (protégée ou non), AC OUT 2 et onduleur PV AC IN : mono ou triphasé.'));
+  body.push(phaseField('Bloc onduleur (victron)', 'victron', 'Lignes du bloc onduleur : P (mono) ou L1 / L2 / L3 (tri).'));
+  body.push(phaseField('Côté AC OUT 1 (acout1)', 'acout1', 'Auxiliaires, charges et onduleur PV sur AC OUT 1 (hors entités avec surcharge phases).'));
+  const acout2Default = c.system === 'tri' ? 'tri' : 'mono';
+  const acout2Val = (c.acout2 ? c.acout2 === 'tri' : c.system === 'tri') ? 'tri' : 'mono';
+  body.push(uiField('Côté AC OUT 2 (acout2)', uiSegmented([
+    { value: 'mono', label: 'Mono' },
+    { value: 'tri', label: 'Tri' },
+  ], acout2Val, (v) => {
+    if (v === acout2Default) delete editor._config.acout2;
+    else editor._config.acout2 = v;
     editor._emit();
-  }), 'Parallèle : le réseau alimente directement les charges non protégées sous le Victron ; AC OUT 1 devient protégé.'));
+  }), 'Auxiliaires, charges et onduleur PV sur AC OUT 2 (par défaut : suit le système AC).'));
+  body.push(uiField('Sortie AC OUT du bas (flux Maison)', uiSegmented([
+    { value: 'out1', label: 'AC OUT 1' },
+    { value: 'out2', label: 'AC OUT 2' },
+  ], c.acout_bottom === 'out2' ? 'out2' : 'out1', (v) => {
+    if (v === 'out2') editor._config.acout_bottom = 'out2';
+    else delete editor._config.acout_bottom;
+    editor._emit();
+  }), 'Les deux sorties AC OUT sont identiques : celle choisie est placée en bas et alimente la Maison et les charges « Sous Maison ». Ajustez selon votre installation.'));
 
   const kwVal = Number.isFinite(Number(c.kw_threshold)) && Number(c.kw_threshold) > 0 ? Number(c.kw_threshold) : 1000;
   const chips = uiEl('div', { class: 'chips' });
@@ -2289,7 +2970,7 @@ function uiBuildGeneral(editor) {
   });
   for (const p of [1, 100, 1000, 10000]) {
     const btn = uiEl('button', { type: 'button', class: 'chip' + (p === kwVal ? ' active' : ''), text: String(p) });
-    btn.title = `Seuil ${p} W`;
+    btn.title = uiTr(`Seuil ${p} W`);
     btn.addEventListener('click', () => {
       kwInput.value = String(p);
       markChip(p);
@@ -2306,6 +2987,7 @@ function uiBuildGeneral(editor) {
   return uiSection(editor, {
     id: 'general', title: 'Général', icon: 'sliders',
     subtitle: 'Titre, phases, topologie et seuil d’affichage',
+    defaultCollapsed: true,
     children: body,
   });
 }
@@ -2335,29 +3017,86 @@ function uiBuildSources(editor) {
     hint: 'Onduleur PV AC sur AC IN 1 · + production',
     spec: editor._config.micro_in1,
   }));
-  const hasContent = uiHasSpecContent(editor._config.grid) || uiHasSpecContent(editor._config.generator) || uiHasSpecContent(editor._config.micro_in1);
   return uiSection(editor, {
     id: 'sources', title: 'Réseau & AC IN', icon: 'grid',
     subtitle: 'Réseau, groupe électrogène et onduleur PV sur AC IN 1 / AC IN 2',
-    defaultCollapsed: !hasContent,
+    defaultCollapsed: true,
     children: body,
   });
 }
 
-function uiBuildLoads(editor) {
+function uiBuildHouse(editor) {
   const body = [];
+  body.push(uiEl('div', {
+    class: 'note',
+    text: 'La tuile Maison reste toujours sous l’Onduleur. Choisissez son raccordement : AC OUT 1, AC OUT 2 ou AC IN ; le flux suit le bus sélectionné.',
+  }));
   body.push(uiBuildPowerBlock(editor, {
     key: 'house', path: ['house'], title: 'Maison', icon: 'house',
-    hint: 'Sans bus : Maison protégée (AC OUT 1) · bus AC IN : Maison non protégée',
+    hint: 'Valeurs, mesures et raccordement de la Maison (bus AC OUT 1, AC OUT 2 ou AC IN).',
     spec: editor._config.house,
     extras: [{
       key: 'bus', type: 'seg', label: 'Raccordement (bus)',
       options: [
-        { value: 'ac_out1', label: 'AC OUT 1 (protégée)' },
-        { value: 'ac_in', label: 'AC IN (non protégée)' },
+        { value: 'ac_out1', label: 'AC OUT 1' },
+        { value: 'ac_out2', label: 'AC OUT 2' },
+        { value: 'ac_in', label: 'AC IN' },
       ],
       default: 'ac_out1',
     }],
+    metrics: {
+      ...AC_METRICS_CFG,
+      title: 'Mesures électriques Maison (AC)',
+      hint: 'Bloc élargi à la largeur du MultiPlus (sous le Victron). Mode « Par phase » : une entité par phase (L1/L2/L3) ; une entité unique est appliquée à chaque phase.',
+    },
+  }));
+  return uiSection(editor, {
+    id: 'house', title: 'Maison', icon: 'house',
+    subtitle: 'Valeurs, mesures et raccordement de la Maison (AC OUT 1, AC OUT 2 ou AC IN)',
+    defaultCollapsed: true,
+    children: body,
+  });
+}
+
+function uiBuildAcOut(editor, num) {
+  const c = editor._config;
+  const outKey = `out${num}`;
+  const microKey = `micro_out${num}`;
+  const nameKey = `out${num}_name`;
+  const body = [];
+  const nameInput = uiTextInput(typeof c[nameKey] === 'string' ? c[nameKey] : '', {
+    placeholder: `AC OUT ${num}`,
+    onValue: (v, immediate) => {
+      const t = v.trim();
+      if (t) editor._config[nameKey] = t;
+      else delete editor._config[nameKey];
+      if (immediate) editor._emit(); else editor._queueEmit();
+    },
+  });
+  body.push(uiField('Nom affiché de la sortie', nameInput, `Nom affiché sur la carte (par défaut « AC OUT ${num} »).`));
+  body.push(uiBuildPowerBlock(editor, {
+    key: microKey, path: [microKey], title: `Onduleur PV (AC OUT ${num})`, icon: 'pv',
+    hint: `Onduleur PV AC sur AC OUT ${num} · + production`, spec: c[microKey],
+  }));
+  body.push(uiBuildPowerList(editor, {
+    path: [outKey], title: `Charges AC OUT ${num} (${outKey})`,
+    hint: `Charges sur la sortie AC OUT ${num}.`,
+    itemLabel: 'Charge', addLabel: 'Ajouter une charge',
+    metrics: AC_METRICS_CFG, underOption: true, busChoice: true,
+  }));
+  return uiSection(editor, {
+    id: `acout${num}`, title: `AC OUT ${num}`, icon: 'load',
+    subtitle: `Onduleur PV et charges de la sortie AC OUT ${num}`,
+    defaultCollapsed: true,
+    children: body,
+  });
+}
+
+function uiBuildAux(editor) {
+  const body = [];
+  body.push(uiEl('div', {
+    class: 'note',
+    text: 'Charges auxiliaires libres : choisissez leur raccordement AC OUT 1, AC OUT 2 ou AC IN.',
   }));
   const auxExtras = (placeholder) => [
     { key: 'name', type: 'text', label: 'Nom affiché (name)', placeholder },
@@ -2370,55 +3109,25 @@ function uiBuildLoads(editor) {
       ],
       default: 'ac_out1',
     },
+    {
+      key: 'under', type: 'sw', label: 'Sous Maison (format Maison)', fieldLabel: 'Placement',
+      hint: 'Affiche cette charge sous Maison au format Maison.',
+    },
   ];
   body.push(uiBuildPowerBlock(editor, {
     key: 'aux1', path: ['aux1'], title: 'Auxiliaire 1', icon: 'load',
     hint: 'Charge auxiliaire · consommation', spec: editor._config.aux1, extras: auxExtras('Auxiliaire 1'),
+    metrics: AC_METRICS_CFG,
   }));
   body.push(uiBuildPowerBlock(editor, {
     key: 'aux2', path: ['aux2'], title: 'Auxiliaire 2', icon: 'load',
     hint: 'Charge auxiliaire · consommation', spec: editor._config.aux2, extras: auxExtras('Auxiliaire 2'),
+    metrics: AC_METRICS_CFG,
   }));
-  body.push(uiBuildPowerBlock(editor, {
-    key: 'micro_out1', path: ['micro_out1'], title: 'Onduleur PV (AC OUT 1)', icon: 'pv',
-    hint: 'Onduleur PV AC sur AC OUT 1 · + production', spec: editor._config.micro_out1,
-  }));
-  body.push(uiBuildPowerList(editor, {
-    path: ['out1'], title: 'Charges supplémentaires (out1)',
-    hint: 'Remplissent les slots libres d’AC OUT 1, puis débordent en dessous.',
-    itemLabel: 'Charge', addLabel: 'Ajouter une charge',
-  }));
-  const hasContent = uiHasSpecContent(editor._config.house) || uiHasSpecContent(editor._config.aux1)
-    || uiHasSpecContent(editor._config.aux2) || uiHasSpecContent(editor._config.micro_out1)
-    || (Array.isArray(editor._config.out1) && editor._config.out1.length > 0);
   return uiSection(editor, {
-    id: 'loads', title: 'Maison & AC OUT 1', icon: 'house',
-    subtitle: 'Maison, auxiliaires, onduleur PV et charges sur AC OUT 1',
-    defaultCollapsed: !hasContent,
-    children: body,
-  });
-}
-
-function uiBuildOut2(editor) {
-  const body = [];
-  body.push(uiEl('div', {
-    class: 'note',
-    text: 'Pour placer Auxiliaire 1 ou 2 sur AC OUT 2, choisissez le bus « AC OUT 2 » dans la section « Maison & AC OUT 1 ».',
-  }));
-  body.push(uiBuildPowerBlock(editor, {
-    key: 'micro_out2', path: ['micro_out2'], title: 'Onduleur PV (AC OUT 2)', icon: 'pv',
-    hint: 'Onduleur PV AC sur AC OUT 2 · + production', spec: editor._config.micro_out2,
-  }));
-  body.push(uiBuildPowerList(editor, {
-    path: ['out2'], title: 'Charges AC OUT 2 (out2)',
-    hint: 'Charges sur la sortie AC OUT 2 optionnelle (non protégée).',
-    itemLabel: 'Charge', addLabel: 'Ajouter une charge',
-  }));
-  const hasContent = uiHasSpecContent(editor._config.micro_out2) || (Array.isArray(editor._config.out2) && editor._config.out2.length > 0);
-  return uiSection(editor, {
-    id: 'out2', title: 'AC OUT 2 (optionnel)', icon: 'load',
-    subtitle: 'Sortie AC non protégée optionnelle — charges et onduleur PV',
-    defaultCollapsed: !hasContent,
+    id: 'aux', title: 'Auxiliaires', icon: 'load',
+    subtitle: 'Charges auxiliaires AC OUT 1 / AC OUT 2 / AC IN',
+    defaultCollapsed: true,
     children: body,
   });
 }
@@ -2443,11 +3152,10 @@ function uiBuildDc(editor) {
     max: 4, rowLabel: 'Entrée', namePrefix: 'A',
     hasSoc: false, hasReverse: true, addLabel: 'Ajouter une entrée',
   }));
-  const hasContent = uiDcPresent(editor._config, 'mppt') || uiDcPresent(editor._config, 'battery') || uiDcPresent(editor._config, 'aux_dc');
   return uiSection(editor, {
     id: 'dc', title: 'Énergie DC (MPPT · Batterie · Auxiliaire DC)', icon: 'mppt',
     subtitle: 'Trackers, batteries et entrées DC auxiliaires (4 max chacun), total optionnel',
-    defaultCollapsed: !hasContent,
+    defaultCollapsed: true,
     children: body,
   });
 }
@@ -2455,7 +3163,7 @@ function uiBuildDc(editor) {
 function uiBuildInverter(editor) {
   const inv0 = (editor._config.inverter && typeof editor._config.inverter === 'object' && !Array.isArray(editor._config.inverter))
     ? editor._config.inverter : {};
-  const state = { mode: 'single', values: ['', '', ''], total: '', nominal: '', phases: 'auto' };
+  const state = { mode: 'single', values: ['', '', ''], total: '', nominal: '', phases: 'auto', title: typeof inv0.title === 'string' ? inv0.title : '', labels: Array.isArray(inv0.row_labels) ? inv0.row_labels.map((v) => typeof v === 'string' ? v : '') : [] };
   const v0 = Array.isArray(inv0.values) ? inv0.values : (inv0.entity ? [inv0.entity] : []);
   if (v0.length === 3) {
     state.mode = 'tri';
@@ -2472,6 +3180,12 @@ function uiBuildInverter(editor) {
     const cur = (cfg.inverter && typeof cfg.inverter === 'object' && !Array.isArray(cfg.inverter)) ? { ...cfg.inverter } : {};
     fn(cur);
     delete cur.entity;
+    if (typeof cur.title === 'string') {
+      cur.title = cur.title.trim();
+      if (!cur.title) delete cur.title;
+    } else if (cur.title !== undefined) {
+      delete cur.title;
+    }
     if (cur.values !== undefined) {
       const arr = Array.isArray(cur.values) ? cur.values : [];
       if (!arr.length) delete cur.values;
@@ -2506,9 +3220,18 @@ function uiBuildInverter(editor) {
   };
 
   const body = [];
+  const titleInput = uiTextInput(state.title, {
+    placeholder: 'Onduleur central',
+    onValue: (v, immediate) => {
+      state.title = v;
+      setInv((cur) => { if (v.trim()) cur.title = v.trim(); else delete cur.title; });
+      emit(immediate);
+    },
+  });
+  body.push(uiField('Titre affiché (inverter.title)', titleInput, 'Par défaut « Onduleur central ». Personnalisez-le si besoin (ex. MultiPlus, Victron, Onduleur principal).'));
   const valueHolder = uiEl('div', { class: 'spec' });
-  const valueSingle = uiEl('div', { class: 'grid2' });
-  const valueTri = uiEl('div', { class: 'grid3' });
+  const valueSingle = uiEl('div', { class: 'phase-stack' });
+  const valueTri = uiEl('div', { class: 'phase-stack' });
   function renderValues() {
     valueSingle.replaceChildren();
     valueTri.replaceChildren();
@@ -2536,8 +3259,8 @@ function uiBuildInverter(editor) {
       { value: 'single', label: '1 entité' },
       { value: 'tri', label: '3 entités (L1 · L2 · L3)' },
     ], state.mode, (v) => {
+      if (v === state.mode) return;
       state.mode = v;
-      state.values = ['', '', ''];
       renderValues();
       commitValues(true);
     }),
@@ -2565,11 +3288,40 @@ function uiBuildInverter(editor) {
       emit(immediate);
     },
   });
-  body.push(uiEl('div', { class: 'grid2' }, [
+  body.push(uiEl('div', { class: 'phase-stack' }, [
     uiField(null, totalPicker, 'Total optionnel (inverter.total) : par défaut la somme des lignes.'),
     uiField('Puissance nominale (inverter.nominal, kVA)', nominalInput, 'Affiché « 1×5 kVA » (mono) ou « 3×5 kVA » (tri).'),
   ]));
 
+  const labelHost = uiEl('div', { class: 'phase-stack' });
+  const saveRowLabels = () => {
+    const arr = state.labels.map((v) => String(v || '').trim());
+    while (arr.length && !arr[arr.length - 1]) arr.pop();
+    setInv((cur) => {
+      if (arr.length) cur.row_labels = arr;
+      else delete cur.row_labels;
+    });
+  };
+  function renderLabelFields() {
+    labelHost.replaceChildren();
+    const rowsTri = state.phases === 'tri' ? true : state.phases === 'mono' ? false : editor._config.victron === 'tri';
+    const defs = rowsTri ? ['L1', 'L2', 'L3'] : ['P'];
+    defs.forEach((def, i) => {
+      const inp = uiTextInput(state.labels[i] || '', {
+        placeholder: def,
+        onValue: (v, immediate) => {
+          state.labels[i] = v;
+          saveRowLabels();
+          emit(immediate);
+        },
+      });
+      labelHost.appendChild(uiField(
+        rowsTri ? `Libellé ligne ${def} (inverter.row_labels)` : 'Libellé de la ligne (inverter.row_labels)',
+        inp,
+        `Par défaut « ${def} ». Personnalisez le libellé affiché à gauche de la valeur.`,
+      ));
+    });
+  }
   body.push(uiField('Phases du bloc (inverter.phases)', uiSegmented([
     { value: 'auto', label: 'Auto (selon victron)' },
     { value: 'mono', label: 'Mono' },
@@ -2581,8 +3333,11 @@ function uiBuildInverter(editor) {
       else if (v === 'mono') cur.phases = false;
       else delete cur.phases;
     });
+    renderLabelFields();
     emit(true);
   })));
+  renderLabelFields();
+  body.push(uiEl('div', { class: 'phase-stack' }, [labelHost]));
 
   const anyMetric = (() => {
     for (const k of ['dc', 'ac', 'ac_in']) {
@@ -2602,7 +3357,7 @@ function uiBuildInverter(editor) {
   ];
   for (const grp of groups) {
     detailsBody.appendChild(uiEl('div', { class: 'group-title', text: grp.title }));
-    const grid = uiEl('div', { class: 'grid2' });
+    const grid = uiEl('div', { class: 'phase-stack' });
     const m0 = inv0[grp.key] && typeof inv0[grp.key] === 'object' ? inv0[grp.key] : {};
     for (const [field, label] of grp.fields) {
       grid.appendChild(uiEntityPicker(editor, {
@@ -2623,11 +3378,10 @@ function uiBuildInverter(editor) {
   details.appendChild(detailsBody);
   body.push(details);
 
-  const hasContent = !!editor._config.inverter && typeof editor._config.inverter === 'object' && Object.keys(editor._config.inverter).length > 0;
   return uiSection(editor, {
-    id: 'inverter', title: 'MultiPlus (onduleur)', icon: 'inverter',
-    subtitle: 'Valeurs affichées, puissance nominale et mesures DC / AC',
-    defaultCollapsed: !hasContent,
+    id: 'inverter', title: 'Onduleur central', icon: 'inverter',
+    subtitle: 'Titre, valeurs affichées, puissance nominale et mesures DC / AC',
+    defaultCollapsed: true,
     children: body,
   });
 }
@@ -2739,11 +3493,14 @@ class FlowCardEditor extends HTMLElement {
 
   _render() {
     if (!this._config) return;
+    UI_LANG = cardLang(this._config.lang === 'fr' || this._config.language === 'fr' ? 'fr' : 'en');
     const root = uiEl('div', { class: 'editor' });
     root.appendChild(uiBuildGeneral(this));
     root.appendChild(uiBuildSources(this));
-    root.appendChild(uiBuildLoads(this));
-    root.appendChild(uiBuildOut2(this));
+    root.appendChild(uiBuildHouse(this));
+    root.appendChild(uiBuildAcOut(this, 1));
+    root.appendChild(uiBuildAcOut(this, 2));
+    root.appendChild(uiBuildAux(this));
     root.appendChild(uiBuildDc(this));
     root.appendChild(uiBuildInverter(this));
     root.appendChild(uiBuildAdvanced(this));
@@ -2766,7 +3523,7 @@ if (!window.customCards.some((card) => card.type === 'flow-card')) {
   window.customCards.push({
     type: 'flow-card',
     name: 'haiku-power-flow-card',
-    description: 'Flux d’énergie Victron (MultiPlus mono/tri, MPPT, phases, série/parallèle, onduleurs PV, groupe, AC out 2) avec éditeur visuel.',
+    description: 'Victron energy flow (MultiPlus mono/tri, MPPT, phases, series/parallel, PV inverters, generator, AC out 2) with visual editor.',
     preview: false,
   });
 }

@@ -139,8 +139,8 @@
         },
         {
           id: 'mono-minimal',
-          title: 'Mono · series — grid, protected house, 2 MPPT, battery',
-          note: 'Minimal configuration: grid on AC IN 1, protected house on AC OUT 1, two MPPT trackers and the battery. PV 2.7 kW, export 1.2 kW, battery charging 600 W.',
+          title: 'Mono · series — grid, house on AC OUT 1, 2 MPPT, battery',
+          note: 'Minimal configuration: grid on AC IN 1, house on AC OUT 1, two MPPT trackers and the battery. PV 2.7 kW, export 1.2 kW, battery charging 600 W.',
           config: {
             title: 'Mon installation', show_header: true,
             grid: 'sensor.grid_power',
@@ -201,14 +201,32 @@
         {
           id: 'tri-victron-mono',
           title: 'Three-phase · mono Victron — Esvres installation',
-          note: 'Three-phase grid and house (L1/L2/L3 + Total), single-phase Victron with DC / AC measurements in the MultiPlus block, micro-inverter on AC in, house on the grid (bus: ac_in), Essentials (aux1) on AC OUT 1, 2 MPPT trackers, battery with SOC.',
+          note: 'Three-phase grid and house (L1/L2/L3 + Total), single-phase Victron with DC / AC measurements in the MultiPlus block, micro-inverter on AC in, house on the grid (bus: ac_in) with per-phase voltage / current / power / frequency measurements in a wide tile aligned with the MultiPlus, Essentials (aux1) on AC OUT 1, 2 MPPT trackers, battery with SOC.',
           config: {
             title: 'Mon installation', show_header: true,
             system: 'tri', victron: 'mono', acout1: 'mono', topo: 'serie',
             grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_total' },
             micro_in1: 'sensor.micro_in1_power',
-            house: { values: ['sensor.house_l1', 'sensor.house_l2', 'sensor.house_l3'], total: 'sensor.house_total', bus: 'ac_in' },
-            aux1: { name: 'Essentials', entity: 'sensor.critical_power' },
+            house: {
+              values: ['sensor.house_l1', 'sensor.house_l2', 'sensor.house_l3'], total: 'sensor.house_total', bus: 'ac_in',
+              metrics: {
+                voltage: ['sensor.house_l1_voltage', 'sensor.house_l2_voltage', 'sensor.house_l3_voltage'],
+                current: ['sensor.house_l1_current', 'sensor.house_l2_current', 'sensor.house_l3_current'],
+                power: ['sensor.house_l1', 'sensor.house_l2', 'sensor.house_l3'],
+                frequency: ['sensor.house_l1_frequency', 'sensor.house_l2_frequency', 'sensor.house_l3_frequency'],
+              },
+            },
+            aux1: {
+              name: 'Essentials', bus: 'ac_out1', phases: true,
+              values: ['sensor.critical_l1', 'sensor.critical_l2', 'sensor.critical_l3'],
+              total: 'sensor.critical_power',
+              metrics: {
+                voltage: 'sensor.essentials_voltage',
+                current: ['sensor.critical_l1_current', 'sensor.critical_l2_current', 'sensor.critical_l3_current'],
+                power: ['sensor.critical_l1', 'sensor.critical_l2', 'sensor.critical_l3'],
+                frequency: 'sensor.essentials_frequency',
+              },
+            },
             mppt: { items: ['sensor.mppt_t1', 'sensor.mppt_t2'] },
             battery: { items: [{ entity: 'sensor.battery_power', soc: 'sensor.battery_soc' }] },
             inverter: {
@@ -222,7 +240,13 @@
             'sensor.grid_l1': 150, 'sensor.grid_l2': 0, 'sensor.grid_l3': 0, 'sensor.grid_total': 150,
             'sensor.micro_in1_power': 300,
             'sensor.house_l1': 620, 'sensor.house_l2': 150, 'sensor.house_l3': 80, 'sensor.house_total': 850,
+            'sensor.house_l1_voltage': 230, 'sensor.house_l2_voltage': 231, 'sensor.house_l3_voltage': 229,
+            'sensor.house_l1_current': 2.7, 'sensor.house_l2_current': 0.7, 'sensor.house_l3_current': 0.4,
+            'sensor.house_l1_frequency': 50.0, 'sensor.house_l2_frequency': 50.0, 'sensor.house_l3_frequency': 50.1,
             'sensor.critical_power': 200,
+            'sensor.critical_l1': 150, 'sensor.critical_l2': 40, 'sensor.critical_l3': 10,
+            'sensor.critical_l1_current': 0.7, 'sensor.critical_l2_current': 0.2, 'sensor.critical_l3_current': 0.0,
+            'sensor.essentials_voltage': 230, 'sensor.essentials_frequency': 50.0,
             'sensor.mppt_t1': 900, 'sensor.mppt_t2': 800,
             'sensor.battery_power': 1100, 'sensor.battery_soc': 78,
             'sensor.vebus_delivered_power': 500, 'sensor.inverter_power': -530,
@@ -234,7 +258,7 @@
         {
           id: 'tri-complet',
           title: 'Full three-phase · tri Victron, optional AC out 2, DC auxiliary',
-          note: 'Everything three-phase: grid, Victron, AC OUT 1 (protected house + auxiliary 1); optional AC OUT 2 (water heater in auxiliary 1 slot, auxiliary 2, micro-inverter); 3 MPPT trackers, battery, and the DC auxiliary block (DC charger).',
+          note: 'Everything three-phase: grid, Victron, AC OUT 1 (house on AC OUT 1 + auxiliary 1); optional AC OUT 2 (water heater in auxiliary 1 slot, auxiliary 2, micro-inverter); 3 MPPT trackers, battery, and the DC auxiliary block (DC charger).',
           config: {
             system: 'tri', victron: 'tri', acout1: 'tri', topo: 'serie',
             grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_total' },
@@ -262,8 +286,8 @@
         },
         {
           id: 'parallele',
-          title: 'Mono · parallel topology (//) — non-protected loads directly on the grid',
-          note: 'The grid directly feeds the house, auxiliary 1 and auxiliary 2 (non-protected block under the Victron, direct link //). The MultiPlus is a branch on AC IN 1 and feeds AC OUT 1 (protected house).',
+          title: 'Mono · parallel topology (//) — grid-side loads directly on the grid',
+          note: 'The grid directly feeds the house, auxiliary 1 and auxiliary 2 (grid-side block under the Victron, direct link //). The MultiPlus is a branch on AC IN 1 and feeds AC OUT 1 (Essentials).',
           config: {
             title: 'Mon installation', show_header: true,
             system: 'mono', victron: 'mono', acout1: 'mono', topo: 'parallele',
@@ -289,7 +313,7 @@
         {
           id: 'generateur-ac-in-2',
           title: 'Generator on AC in 2 (off-grid)',
-          note: 'No grid: the generator (3 kW) feeds the dedicated AC IN 2 input, supplies the protected house and auxiliary 1 (2 kW) and charges the battery through the MPPT + Victron.',
+          note: 'No grid: the generator (3 kW) feeds the dedicated AC IN 2 input, supplies the house on AC OUT 1 and auxiliary 1 (2 kW) and charges the battery through the MPPT + Victron.',
           config: {
             generator: { entity: 'sensor.generator_power', input: 'ac_in2' },
             house: 'sensor.house_power',
@@ -330,7 +354,7 @@
         {
           id: 'sans-batterie',
           title: 'No battery · 3 MPPT trackers · off-grid',
-          note: 'No grid, no battery: 3 DC PV strings (2.4 kW) feed the Victron which supplies the protected house (1.6 kW) and auxiliary 1 (800 W) on AC OUT 1.',
+          note: 'No grid, no battery: 3 DC PV strings (2.4 kW) feed the Victron which supplies the house on AC OUT 1 (1.6 kW) and auxiliary 1 (800 W) on AC OUT 1.',
           config: {
             mppt: { items: ['sensor.mppt_t1', 'sensor.mppt_t2', 'sensor.mppt_t3'] },
             house: 'sensor.house_power',
@@ -411,6 +435,153 @@
           },
         },
       ];
+
+      /* ---------- mises à jour AC OUT 1 / AC OUT 2 symétriques + cas complexes ---------- */
+      const allOptSc = SCENARIOS.find((s) => s.id === 'all-options');
+      if (allOptSc) {
+        allOptSc.config.acout2 = 'tri';
+        allOptSc.note = 'Every block and option enabled at once: three-phase system and Victron, generator on AC IN 2, PV inverters on AC IN 1 / AC OUT 1 / AC OUT 2, house on AC IN, Essentials on AC OUT 1 under House, Pool on AC OUT 2, out1/out2 lists, 4 MPPT trackers, 2 batteries, 4 DC auxiliary inputs, Central Inverter with DC / AC measurements. AC OUT 1 and AC OUT 2 are symmetric (only top/bottom placement changes via acout_bottom).';
+      }
+      const parSc = SCENARIOS.find((s) => s.id === 'parallele');
+      if (parSc && Array.isArray(parSc.config.out1)) {
+        parSc.config.out1.forEach((it) => { if (it && it.name === 'Protected house') it.name = 'Essentials'; });
+      }
+      const cloneCfg = (obj) => JSON.parse(JSON.stringify(obj));
+      if (allOptSc) {
+        const baseStates = allOptSc.states;
+        const cA = cloneCfg(allOptSc.config);
+        cA.acout_bottom = 'out2';
+        cA.acout2 = 'tri';
+        cA.out1_name = 'Workshop';
+        cA.out2_name = 'Essentials';
+        cA.house = { ...(cA.house || {}), bus: 'ac_out2' };
+        cA.aux1 = { ...(cA.aux1 || {}), bus: 'ac_out2', under: true };
+        cA.aux2 = { ...(cA.aux2 || {}), bus: 'ac_out2' };
+        cA.out1 = [{ name: 'Atelier', entity: 'sensor.workshop_power' }];
+        cA.out2 = [{ name: 'AC out 2 load', entity: 'sensor.out2_load_power' }];
+        SCENARIOS.push({
+          id: 'acout2-bottom',
+          title: '★ AC OUT 2 at the bottom — House + Essentials on AC OUT 2',
+          note: 'Bottom output = AC OUT 2 (acout_bottom: out2), custom output names, House connected to AC OUT 2 and Essentials under House on AC OUT 2; AC OUT 1 loads on top, AC OUT 2 loads at the bottom. No crossed flows.',
+          config: cA,
+          states: baseStates,
+        });
+
+        const cC = cloneCfg(cA);
+        cC.title = 'AC OUT 2 at the bottom — two essential loads';
+        cC.aux2 = { name: 'Borne', entity: 'sensor.pool_power', bus: 'ac_out2', under: true };
+        SCENARIOS.push({
+          id: 'acout2-two-essential',
+          title: 'AC OUT 2 at the bottom — two essential loads under House',
+          note: 'House + Essentials + second essential load all stacked under House and fed from AC OUT 2 (bottom bus), while both AC OUT 1 and AC OUT 2 right columns are populated.',
+          config: cC,
+          states: baseStates,
+        });
+
+        const cE = cloneCfg(cA);
+        cE.title = 'Edge case — House on AC OUT 2, AC OUT 1 at the bottom';
+        cE.acout_bottom = 'out1';
+        cE.aux1 = { ...(cE.aux1 || {}), bus: 'ac_out1', under: true };
+        SCENARIOS.push({
+          id: 'acout-mismatch',
+          title: 'Edge case — House on AC OUT 2 while AC OUT 1 is at the bottom',
+          note: 'House is wired to AC OUT 2 but AC OUT 1 is placed at the bottom: crossing branches use small hop arcs.',
+          config: cE,
+          states: baseStates,
+        });
+
+        const cB = {
+          title: 'Custom names + AC OUT 2 three-phase',
+          show_header: true,
+          system: 'tri', victron: 'mono', acout1: 'mono', acout2: 'tri', topo: 'serie',
+          out1_name: 'Éclairage', out2_name: 'Prises',
+          grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_total' },
+          house: { values: ['sensor.house_l1', 'sensor.house_l2', 'sensor.house_l3'], total: 'sensor.house_total', bus: 'ac_out1' },
+          aux1: { name: 'Auxiliaire AC IN', entity: 'sensor.pool_power', bus: 'ac_in' },
+          aux2: { name: 'Prises atelier', entity: 'sensor.critical_power', bus: 'ac_out2' },
+          out1: [{ name: 'Éclairage maison', entity: 'sensor.workshop_power' }],
+          out2: [{ name: 'Charge AC2', entity: 'sensor.out2_load_power' }],
+          micro_out1: 'sensor.micro_out1_power',
+          micro_out2: 'sensor.micro_out2_power',
+          mppt: { items: [{ name: 'Sud', entity: 'sensor.mppt_t1' }, { name: 'Ouest', entity: 'sensor.mppt_t2' }] },
+          battery: { items: [{ name: 'B1', entity: 'sensor.battery_1_power', soc: 'sensor.battery_soc' }] },
+          inverter: { values: ['sensor.inverter_power'], nominal: 5 },
+        };
+        SCENARIOS.push({
+          id: 'custom-names-acout2-tri',
+          title: 'Custom output names + AC OUT 2 three-phase',
+          note: 'Custom output names (Éclairage / Prises), AC OUT 1 mono / AC OUT 2 three-phase, house on AC OUT 1, auxiliary on AC IN, loads and PV inverters on both outputs.',
+          config: cB,
+          states: baseStates,
+        });
+      }
+
+      SCENARIOS.push({
+        id: 'essential-straight',
+        title: 'Single essential load — straight horizontal flow',
+        note: 'Only one load on the bottom output: the flow goes straight from the AC OUT 1 port to the Essentials tile, without a bend.',
+        config: {
+          system: 'mono', victron: 'mono', acout1: 'mono', topo: 'serie',
+          grid: 'sensor.grid_power',
+          aux1: { name: 'Essentials', entity: 'sensor.critical_power' },
+          mppt: { items: ['sensor.mppt_t1', 'sensor.mppt_t2'] },
+          battery: { items: [{ entity: 'sensor.battery_power', soc: 'sensor.battery_soc' }] },
+          inverter: { values: ['sensor.inverter_power'], nominal: 3 },
+        },
+        states: {
+          'sensor.grid_power': 500, 'sensor.critical_power': 800,
+          'sensor.mppt_t1': 700, 'sensor.mppt_t2': 500,
+          'sensor.battery_power': 200, 'sensor.battery_soc': 58,
+          'sensor.inverter_power': 800,
+        },
+      });
+
+      /* ---------- 6 auxiliaires répartis AC IN / AC OUT 1 / AC OUT 2 ---------- */
+      {
+        const st6 = {
+          'sensor.grid_l1': 500, 'sensor.grid_l2': 300, 'sensor.grid_l3': 200, 'sensor.grid_total': 1000,
+          'sensor.pv_l1': 400, 'sensor.pv_l2': 250, 'sensor.pv_l3': 100, 'sensor.pv_total': 750,
+          'sensor.aux_in1': 63, 'sensor.aux_in2': 864,
+          'sensor.aux_out1a': 1200, 'sensor.aux_out1b': 700,
+          'sensor.aux_out2a': 500, 'sensor.aux_out2b': 800,
+          'sensor.mppt_t1': 900, 'sensor.mppt_t2': 800,
+          'sensor.battery_power': 600, 'sensor.battery_soc': 70,
+          'sensor.vebus_delivered': 600, 'sensor.inverter_power': 600,
+        };
+        const mkSix = (bottom) => ({
+          system: 'tri', victron: 'tri', acout1: 'tri', acout2: 'tri',
+          acout_bottom: bottom, topo: 'serie',
+          grid: { values: ['sensor.grid_l1', 'sensor.grid_l2', 'sensor.grid_l3'], total: 'sensor.grid_total' },
+          micro_in1: { values: ['sensor.pv_l1', 'sensor.pv_l2', 'sensor.pv_l3'], total: 'sensor.pv_total' },
+          aux1: { name: 'Aux IN 1', bus: 'ac_in', entity: 'sensor.aux_in1' },
+          aux2: { name: 'Aux IN 2', bus: 'ac_in', entity: 'sensor.aux_in2' },
+          out1: [
+            { name: 'Aux OUT 1A', entity: 'sensor.aux_out1a' },
+            { name: 'Aux OUT 1B', entity: 'sensor.aux_out1b' },
+          ],
+          out2: [
+            { name: 'Aux OUT 2A', entity: 'sensor.aux_out2a' },
+            { name: 'Aux OUT 2B', entity: 'sensor.aux_out2b' },
+          ],
+          mppt: { items: ['sensor.mppt_t1', 'sensor.mppt_t2'] },
+          battery: { items: [{ entity: 'sensor.battery_power', soc: 'sensor.battery_soc' }] },
+          inverter: { values: ['sensor.vebus_delivered'], nominal: 5 },
+        });
+        SCENARIOS.push({
+          id: 'six-aux-out1-bottom',
+          title: '6 auxiliaries — AC IN / AC OUT 1 / AC OUT 2 (AC OUT 1 at the bottom)',
+          note: 'Six auxiliary loads: 2 on AC IN (under the Victron), 2 on AC OUT 1 (bottom output) and 2 on AC OUT 2 (top output).',
+          config: mkSix('out1'),
+          states: st6,
+        });
+        SCENARIOS.push({
+          id: 'six-aux-out2-bottom',
+          title: '6 auxiliaries — AC IN / AC OUT 1 / AC OUT 2 (AC OUT 2 at the bottom)',
+          note: 'Same six auxiliary loads (2 AC IN, 2 AC OUT 1, 2 AC OUT 2) with AC OUT 2 placed at the bottom: right columns are swapped, AC IN loads stay under the Victron.',
+          config: mkSix('out2'),
+          states: st6,
+        });
+      }
 
       /* ---------- rendering ---------- */
       const root = document.getElementById('root');

@@ -25,15 +25,23 @@ type: custom:flow-card
 # Lovelace card editor (Edit card → sections Général, Réseau & AC IN, …).
 
 # --- Header ----------------------------------------------------------------
+lang: en                   # en (default) | fr — UI language and number formatting (French with lang: fr)
 title: My installation
 show_header: true          # false by default: the title is hidden
+# show_bus_labels: true    # false hides AC IN 1/2 labels and AC OUT output names (out1_name / out2_name)
+# show_net_values: true    # false hides the arrowed AC bus net values (→ 1.2 kW)
 # kw_threshold: 1000       # power (W) from which values switch to kW (e.g. 1, 100, 1000, 10000)
 
 # --- Modes -----------------------------------------------------------------
-system: tri                # mono | tri  (grid, micro_in1, house/aux on ac_in, out2)
-victron: mono              # mono | tri  (MultiPlus rows: P or L1/L2/L3)
-acout1: mono               # mono | tri  (AC out 1 side: protected house, aux1/aux2, micro_out1, out1)
-topo: serie                # serie | parallele  (// : non-protected loads direct on the grid, AC out 1 protected by the grid)
+system: tri                # mono | tri  (grid, micro_in1, house/aux on ac_in)
+victron: mono              # mono | tri  (central inverter rows: P by default or L1/L2/L3; labels via inverter.row_labels)
+acout1: mono               # mono | tri  (AC OUT 1 side: aux1/aux2, micro_out1, out1)
+# acout2: mono             # mono | tri  (AC OUT 2 side: aux1/aux2 on ac_out2, micro_out2, out2; defaults to system)
+# out1_name: AC OUT 1      # custom display name for AC OUT 1
+# out2_name: AC OUT 2      # custom display name for AC OUT 2
+# acout_bottom: out1       # out1 (default) | out2 — AC OUT output placed at the bottom
+#                          # (set it to the output feeding House / under-House loads for a clean layout)
+# topo: serie              # legacy YAML-only (removed from editor): serie | parallele — labels only, no layout change
 
 # --- AC IN 2 (dedicated generator, above AC IN 1) --------------------------
 # generator:
@@ -57,8 +65,9 @@ micro_in1: sensor.micro_in1_power   # PV inverter (AC) on AC in 1 — single val
 # generator: sensor.generator_power
 
 # --- House / Auxiliary 1 / Auxiliary 2 -------------------------------------
-# house without bus   -> protected house on AC OUT 1 (slot 1)
-# house with bus: ac_in -> non-protected house, directly on the grid (under the Victron)
+# house without bus   -> house on AC OUT 1: tile stays under the Victron, flow from AC OUT 1
+# house with bus: ac_out2 -> house on AC OUT 2 (same tile, flow from AC OUT 2)
+# house with bus: ac_in -> house directly on the grid (under the Victron)
 house:
   bus: ac_in
   values:
@@ -66,22 +75,54 @@ house:
     - sensor.house_l2
     - sensor.house_l3
   total: sensor.house_total
+  # Optional electrical measurements (widens the house tile to the central
+  # inverter width, whatever the house bus). Single entity per field (AC detail
+  # line inside the tile + Total at the bottom) or [L1, L2, L3] arrays
+  # (per-phase detail rows + Total at the bottom):
+  # metrics:
+  #   voltage: sensor.house_voltage
+  #   current: sensor.house_current
+  #   power: sensor.house_power
+  #   frequency: sensor.house_frequency
+  # per-phase example:
+  # metrics:
+  #   voltage: [sensor.house_l1_voltage, sensor.house_l2_voltage, sensor.house_l3_voltage]
+  #   current: [sensor.house_l1_current, sensor.house_l2_current, sensor.house_l3_current]
+  #   power: [sensor.house_l1, sensor.house_l2, sensor.house_l3]
+  #   frequency: [sensor.house_l1_frequency, sensor.house_l2_frequency, sensor.house_l3_frequency]
 
 # Auxiliary 1 / 2: bus = ac_out1 (default) | ac_out2 | ac_in
 aux1:
   name: Essentials
   entity: sensor.critical_power
   bus: ac_out1
+  # under: true              # place under House with House layout (wide + phases/metrics), on AC OUT 1 or AC OUT 2 bus
+  # Optional measurements (same format as house.metrics; single or [L1, L2, L3]):
+  # For per-phase display on AC OUT 1 even when acout1: mono, use values + phases: true:
+  # values: [sensor.critical_l1, sensor.critical_l2, sensor.critical_l3]
+  # total: sensor.critical_power
+  # phases: true
+  # metrics:
+  #   voltage: sensor.essentials_voltage
+  #   current: [sensor.critical_l1_current, sensor.critical_l2_current, sensor.critical_l3_current]
+  #   power: [sensor.critical_l1, sensor.critical_l2, sensor.critical_l3]
+  #   frequency: sensor.essentials_frequency
 
 # aux2:
 #   name: Pool
 #   entity: sensor.pool_power
-#   bus: ac_out2              # optional AC out 2
+#   bus: ac_out2              # AC OUT 2
 
-# --- AC OUT 2 (optional): legacy load list --------------------------------
+# --- AC OUT loads (out1 / out2), both outputs symmetric ----------------------
+# out1:
+#   - name: Workshop
+#     entity: sensor.workshop_power
+#     # under: true          # optional: place under House with House layout
+# out2:
 # out2:
 #   - name: Water heater
 #     entity: sensor.boiler_power
+#     # under: true          # optional: place under House with House layout
 # micro_out2: sensor.micro_out2_power   # micro-inverter on AC out 2
 # micro_out1: sensor.micro_out1_power   # micro-inverter on AC out 1
 
@@ -118,8 +159,10 @@ battery:                    # up to 4 batteries; name optional (default B1..B4)
 #     - { name: DC-DC, entity: sensor.dcdc_power, invert: false }
 #     - { name: Aux. 4, entity: sensor.aux_dc4_power }
 
-# --- MultiPlus block -------------------------------------------------------
+# --- Central inverter block ------------------------------------------------
 inverter:
+  # title: Inverter                   # optional displayed title (default "Central Inverter" / "Onduleur central"; e.g. MultiPlus, Victron)
+  # row_labels: [P]                   # optional row labels (default [P] mono / [L1, L2, L3] tri)
   values:
     - sensor.vebus_delivered_power   # 1 entity (mono or tri split) or 3 entities (tri)
   # total: sensor.vebus_total        # optional: defaults to the sum of the rows
